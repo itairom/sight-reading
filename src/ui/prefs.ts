@@ -35,7 +35,7 @@ export function inputPicker(onPick?: () => void): { el: HTMLElement; off: () => 
     const v = store.s.settings.input;
     cards.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.v === v)));
     if (v === 'touch') fill(test, 'אפשר להחליף בכל רגע.');
-    else if (v === 'midi' && window.claude && input.midi !== 'on') fill(test, 'בקישור של claude.ai אין גישה ל־MIDI. זה עובד בגרסה המקומית על המחשב (localhost:4321), בכרום. כאן אפשר להשתמש במיקרופון.');
+    else if (v === 'midi' && window.claude && input.midi !== 'on') fill(test, 'בקישור של claude.ai אין גישה ל־MIDI. זה עובד בכרום בכתובת itairom.github.io/sight-reading. כאן אפשר להשתמש במיקרופון.');
     else if (v === 'midi') fill(test, h('span', { class: input.midi === 'on' ? 'good' : '' }, input.midi === 'on' ? `מחובר: ${input.midiName}. נגנו משהו` : MIDI_TEXT[input.midi]), input.midi === 'on' ? null : h('button', { class: 'ghost-b', onclick: () => void input.startMidi() }, 'לחבר'));
     else fill(test, h('span', { class: input.mic === 'on' ? 'good' : '' }, MIC_TEXT[input.mic]), input.mic === 'on' ? h('i', { class: 'lvl' }) : h('button', { class: 'ghost-b', onclick: () => void input.startMic() }, 'לבדוק'));
   };
