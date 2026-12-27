@@ -1,0 +1,20 @@
+{
+  "name": "prima-vista",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/serve.ts --watch",
+    "start": "bun scripts/build.ts && bun scripts/serve.ts",
+    "build": "bun scripts/build.ts",
+    "glyphs": "bun scripts/extract-glyphs.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "smoke": "bun scripts/smoke.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2",
+    "vexflow": "4.2.5"
+  }
+}
