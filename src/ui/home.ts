@@ -88,13 +88,19 @@ function nodeFor(l: Lesson, isNext: boolean) {
 function openLesson(l: Lesson) {
   const { lessons, worlds } = store.inst, w = worlds[l.world]!;
   const done = store.s.lessons[l.id], back = resumeOf(l), locked = !store.unlocked(l), prev = lessons[lessons.indexOf(l) - 1];
-  dialog(close => [
+  const here = store.next(), ahead = !!here && lessons.indexOf(l) > lessons.indexOf(here), jumped = store.s.start?.id === l.id;
+  let close_ = () => {};
+  const play = () => { close_(); void playLesson(l); };
+  dialog(close => (close_ = close, [
     h('small', { class: 'soft' }, `פרק ${w.n}, שיעור ${l.index + 1}`), h('h2', {}, say(l.title)), h('p', {}, say(l.about)),
-    locked ? h('p', { class: 'soft' }, icon('lock'), ` עוד לא הגעתם לכאן. קודם בתור: ${say(prev!.title)}. אפשר לנגן בכל זאת, והמקום שלכם במסלול יישמר.`) : null,
+    locked ? h('p', { class: 'soft' }, icon('lock'), ` עוד לא הגעתם לכאן. קודם בתור: ${say(prev!.title)}.`) : null,
+    ahead ? h('p', { class: 'soft' }, 'אפשר להמשיך את המסלול מכאן בלי לעשות את הקודמים, או לנגן פעם אחת והמקום שלכם יישמר.') : null,
     done ? h('p', { class: 'soft' }, `השיא: ${Math.round(done.best * 100)}% · ${done.stars} כוכבים`) : null,
-    h('button', { class: locked ? 'ghost-b' : 'go', onclick: () => { close(); void playLesson(l); } }, locked ? 'לנגן בכל זאת' : back ? `להמשיך משלב ${back.step + 1} מתוך ${l.steps.length}` : done ? 'לנגן שוב' : 'מתחילים'),
+    ahead ? h('button', { class: 'go', onclick: () => { store.startFrom(l); play(); } }, 'להתחיל מכאן ולהמשיך') : null,
+    h('button', { class: ahead ? 'ghost-b' : 'go', onclick: play }, ahead ? 'רק לנגן פעם אחת' : back ? `להמשיך משלב ${back.step + 1} מתוך ${l.steps.length}` : done ? 'לנגן שוב' : 'מתחילים'),
     back ? h('button', { class: 'ghost-b', onclick: () => { close(); void playLesson(l, false, true); } }, 'מההתחלה') : null,
-  ].filter(Boolean) as Node[], 'lesson');
+    jumped ? h('button', { class: 'ghost-b', onclick: () => { close(); store.startFrom(null); } }, 'לבטל את הדילוג לכאן') : null,
+  ].filter(Boolean) as Node[]), 'lesson');
   const box = document.querySelector<HTMLElement>('.dlg.lesson');
   box?.style.setProperty('--wbg', w.bg); box?.style.setProperty('--wink', w.ink); box?.style.setProperty('--wacc', w.acc);
 }

@@ -16,6 +16,8 @@ export interface State {
   v: 1; device: string; onboarded: boolean; settings: Settings;
   setAt: number;                                         // when the settings were last changed
   resume?: Resume;
+  /** A lesson picked to continue the path from, skipping what comes before. An empty id means the choice was taken back. */
+  start?: { id: string; at: number };
   /** `early` marks a lesson played while still locked: its stars count, but it does not move the path forward. */
   lessons: Record<string, { stars: number; best: number; n: number; at: number; early?: boolean }>;
   open: Record<string, number>;                          // worlds unlocked early by a jump exam
@@ -72,6 +74,7 @@ export function merge(a: State, b: Partial<State>): State {
     settings: b.settings && (b.setAt ?? 0) > a.setAt ? { ...a.settings, ...only(b.settings, TASTE) } : a.settings,
     setAt: Math.max(a.setAt, b.setAt ?? 0),
     ...((b.resume?.at ?? 0) > (a.resume?.at ?? 0) ? { resume: b.resume } : {}),
+    ...((b.start?.at ?? 0) > (a.start?.at ?? 0) ? { start: b.start } : {}),
     lessons: join(a.lessons, b.lessons, (x, y) => ({ stars: Math.max(x.stars, y.stars), best: Math.max(x.best, y.best), n: Math.max(x.n, y.n), at: Math.max(x.at, y.at), ...(x.early && y.early ? { early: true } : {}) })),
     open: join(a.open, b.open, oldest),
     days: join(a.days, b.days, (x, y) => join(x, y, rows)),

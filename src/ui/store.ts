@@ -83,14 +83,17 @@ class Store {
   }
 
   // ---- what is open
+  /** Where the player chose to continue from, as a position in the course; -1 when they never chose. */
+  private startAt(): number { return this.inst.lessons.findIndex(l => l.id === this.s.start?.id); }
+  startFrom(l: Lesson | null) { this.s.start = { id: l?.id ?? '', at: Math.max(Date.now(), (this.s.start?.at ?? 0) + 1) }; this.save(); }
   unlocked(l: Lesson): boolean {
     const all = this.inst.lessons, i = all.indexOf(l);
-    return i === 0 || !!this.s.lessons[l.id] || !!this.s.lessons[all[i - 1]!.id] || (l.index === 0 && !!this.s.open[l.world]);
+    return i === 0 || i <= this.startAt() || !!this.s.lessons[l.id] || !!this.s.lessons[all[i - 1]!.id] || (l.index === 0 && !!this.s.open[l.world]);
   }
   /** The lesson to play next: the first unfinished one after the furthest finished or opened point. */
   next(): Lesson | undefined {
     const all = this.inst.lessons, done = this.s.lessons;
-    let from = 0;
+    let from = Math.max(0, this.startAt());
     all.forEach((l, i) => { if (done[l.id] && !done[l.id]!.early) from = Math.max(from, i + 1); });
     this.inst.worlds.forEach(w => { if (this.s.open[w.n - 1]) from = Math.max(from, all.indexOf(w.lessons[0]!)); });
     return all.slice(from).find(l => !done[l.id]) ?? all.find(l => !done[l.id]);
