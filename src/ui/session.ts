@@ -1,5 +1,6 @@
 import { audio, buzz } from '../audio/engine';
-import { letterName, type Pitch } from '../music/pitch';
+import { letterName, type Pitch, pitchName, spell } from '../music/pitch';
+import { valvesOf, valveText } from '../music/instrument';
 import { answerOf } from './answerKeys';
 import { input } from '../input/hub';
 import { defer, fill, h, replay } from './dom';
@@ -104,17 +105,32 @@ export class Session {
     if (this.combo >= 3) replay(this.comboEl, 'pop');
   }
 
-  /** Buttons to choose from; number keys and MIDI keys work too. `pcs` marks options that are note names. */
-  async choose(options: string[], o: { right?: string; cls?: string; pcs?: number[] } = {}): Promise<string> {
+  /**
+   * Buttons to choose from; number keys and MIDI keys work too. `pcs` marks options that are note names.
+   * `play` lets a question about one note be answered on the instrument: that note is right, any other is wrong.
+   */
+  async choose(options: string[], o: { right?: string; cls?: string; pcs?: number[]; play?: { midi: number; optionFor: (midi: number) => string | undefined } } = {}): Promise<string> {
     const d = defer<string>(this.signal);
     const bs = options.map((x, i) => h('button', { class: 'choice', onclick: () => done(x) }, x, h('kbd', {}, String(i + 1))));
     // with a keyboard plugged in, each button says which key presses it
     const midi = store.input === 'midi' && input.midi === 'on';
     if (midi && !o.pcs) bs.forEach((b, i) => { const k = b.querySelector('kbd')!; k.textContent = letterName(i, store.s.settings.names); k.classList.add('midi'); });
     const key = (e: KeyboardEvent) => { const i = Number(e.key) - 1; if (options[i] !== undefined) done(options[i]!); };
-    const off = input.on(p => { const i = p.src === 'midi' ? answerOf(p.midi, options.length, o.pcs) : -1; if (i >= 0) done(options[i]!); });
+    const ear = o.play && this.micOn ? o.play : null, asked = audio.heard(), heard = h('p', { class: 'soft heard', role: 'status' });
+    const off = input.on(p => {
+      // a string still ringing from before the question was asked does not answer it
+      if (p.src === 'mic') { if (ear && p.t >= asked) played(p.midi); return; }
+      const i = p.src === 'midi' ? answerOf(p.midi, options.length, o.pcs) : -1;
+      if (i >= 0) done(options[i]!);
+    });
+    const played = (midi: number) => {
+      if (midi === ear!.midi) { done(o.right!); return; }
+      const x = ear!.optionFor(midi);
+      fill(heard, `ניגנתם ${pitchName(spell(midi), store.s.settings.names)}`);
+      done(x === o.right ? '' : x ?? ''); // a wrong note is wrong even when no button stands for it
+    };
     const done = (x: string) => {
-      off(); removeEventListener('keydown', key);
+      off(); removeEventListener('keydown', key); if (ear) input.expect([], false);
       bs.forEach((b, i) => { b.disabled = true; if (o.right) { if (options[i] === o.right) b.classList.add('right'); else if (options[i] === x) b.classList.add('wrong'); } });
       d.ok(x);
     };
@@ -122,6 +138,7 @@ export class Session {
     this.signal.addEventListener('abort', () => { off(); removeEventListener('keydown', key); }, { once: true });
     if (midi && o.pcs) this.say(...this.prompt.childNodes, h('span', { class: 'soft' }, ' אפשר גם לנגן אותו'));
     fill(this.foot, h('div', { class: `choices ${o.cls ?? ''}` }, bs));
+    if (ear) { input.expect([ear.midi], false); this.say(...this.prompt.childNodes, h('span', { class: 'soft' }, ' אפשר גם לנגן אותו')); this.foot.append(heard); }
     return d.p;
   }
   /** One main button, also on Enter. Extra nodes sit beside it. */

@@ -275,6 +275,7 @@ async function find(s: Session, st: Of<'find'>, up: Run) {
 
 async function name(s: Session, st: Of<'name'>, up: Run) {
   const items = rowFromPools(st.r, st.l); let prev: unknown = null;
+  audio.silent = s.micOn && !store.s.settings.headphones; // or the app would answer itself
   for (let i = 0; i < st.n; i++) {
     const it = weighted(rnd, items.filter(x => x !== prev || items.length < 2), x => store.need(`${x.r ? 'G' : 'F'}:${pitchId((x.r ?? x.l)![0]!)}`));
     prev = it;
@@ -286,7 +287,8 @@ async function name(s: Session, st: Of<'name'>, up: Run) {
     // each name's pitch class, so that playing the note answers the question
     const pc = new Map([0, 1, 2, 3, 4, 5, 6].map(k => [letterName(k, names()), [0, 2, 4, 5, 7, 9, 11][k]!]));
     for (const x of items) { const q = (x.r ?? x.l)![0]!; pc.set(pitchName(q, names()), mod(midiOf(q), 12)); }
-    const order = shuffle(rnd, show), t = performance.now(), a = await s.choose(order, { right, pcs: order.map(x => pc.get(x)!) });
+    const order = shuffle(rnd, show), pcs = order.map(x => pc.get(x)!);
+    const t = performance.now(), a = await s.choose(order, { right, pcs, play: { midi: midiOf(p), optionFor: m => order[pcs.indexOf(mod(m, 12))] } });
     s.hit(a === right, { key: `${it.r ? 'G' : 'F'}:${pitchId(p)}`, ms: performance.now() - t });
     audio.play(midiOf(p), { dur: 0.9 });
     up((i + 1) / st.n);
@@ -298,13 +300,14 @@ async function name(s: Session, st: Of<'name'>, up: Run) {
 /** A note on the staff: which valves? The first half of playing it, without needing to make a sound. */
 async function finger(s: Session, st: Of<'finger'>, up: Run) {
   const pool = pitches(st.pool); let prev: Pitch | null = null;
+  audio.silent = s.micOn && !store.s.settings.headphones;
   for (let i = 0; i < st.n; i++) {
     const p: Pitch = weighted(rnd, pool, x => (x === prev && pool.length > 1 ? 0.05 : store.need(`G:${pitchId(x)}`))); prev = p;
     const sheet = new Sheet(row([{ r: [p] }]), { big: true, fit: true, noTime: true, sp: 17 });
     fill(s.stage, sheet.el); s.say('אילו שסתומים לוחצים?');
     const right = valveText(valvesOf(midiOf(p))!), all = [...new Set([right, ...pool.map(x => valveText(valvesOf(midiOf(x))!))])];
     for (const x of shuffle(rnd, ['פתוח', '1', '2', '1+2', '2+3', '1+3'])) { if (all.length >= 4) break; if (!all.includes(x)) all.push(x); }
-    const t = performance.now(), a = await s.choose(shuffle(rnd, [right, ...shuffle(rnd, all.filter(x => x !== right)).slice(0, 3)]), { right });
+    const t = performance.now(), a = await s.choose(shuffle(rnd, [right, ...shuffle(rnd, all.filter(x => x !== right)).slice(0, 3)]), { right, play: { midi: midiOf(p), optionFor: m => { const v = valvesOf(m); return v ? valveText(v) : undefined; } } });
     s.hit(a === right, { ms: performance.now() - t });
     audio.play(midiOf(p), { dur: 0.9 });
     s.say(`${pitchName(p, names())}: ${right}`);
