@@ -1,6 +1,5 @@
-import { BADGES } from '../game/challenges';
+import { badgesFor } from '../game/challenges';
 import { dayKey, dayTotal, fluency, RANKS, shiftDay, streak, totals } from '../game/state';
-import { LEVELS } from '../music/generate';
 import { parsePitch, type Pitch, pitchId, pitchName } from '../music/pitch';
 import type { Score } from '../music/score';
 import { h, svgEl } from './dom';
@@ -11,8 +10,8 @@ import { store } from './store';
 
 const ladder = (from: number, to: number): Pitch[] => Array.from({ length: to - from + 1 }, (_, i) => ({ step: from + i, alter: 0 }));
 /** Every white-key note on its staff, coloured by how fluent it is. */
-function mastery(clef: 'G' | 'F') {
-  const ps = clef === 'G' ? ladder(26, 42) : ladder(14, 30);
+function mastery({ clef, from, to }: { clef: 'G' | 'F'; from: number; to: number }) {
+  const ps = ladder(from, to);
   const score: Score = { fifths: 0, time: [ps.length, 4], bpm: 60, staves: clef === 'G' ? 'r' : 'l', clefs: { r: 'G', l: 'F' }, m: [{ r: [], l: [] }] };
   const evs = ps.map(p => ({ p: [p], d: 96 }));
   score.time = [ps.length * 4, 4]; score.m[0]![clef === 'G' ? 'r' : 'l'] = evs;
@@ -23,23 +22,24 @@ function mastery(clef: 'G' | 'F') {
 }
 
 export function progress(): { el: HTMLElement; after: () => void; off: () => void } {
-  const s = store.s, t = totals(s), r = store.rank, G = mastery('G'), F = mastery('F'), known = [...G.bins, ...F.bins], solid = G.bins[3]! + F.bins[3]!, met = known.reduce((a, b) => a + b, 0) - G.bins[0]! - F.bins[0]!;
+  const s = store.s, t = totals(s), r = store.rank, { worlds, levels, maps } = store.inst, BADGES = badgesFor(worlds, levels.length);
+  const sheets = maps.map(mastery), count = (i: number) => sheets.reduce((a, m) => a + m.bins[i]!, 0), solid = count(3), met = count(1) + count(2) + count(3);
   const today = dayKey(), days = Array.from({ length: 84 }, (_, i) => shiftDay(today, i - 83));
   const start = new Date(...(days[0]!.split('-').map((x, i) => Number(x) - (i === 1 ? 1 : 0)) as [number, number, number])).getDay();
   const slow = store.known().filter(k => s.skills[k]).sort((a, b) => fluency(s.skills[a]) - fluency(s.skills[b])).slice(0, 3);
   const el = h('div', { class: 'progress' },
     h('section', { class: 'rankband' }, h('div', {}, h('small', {}, 'הדרגה שלכם'), h('h2', {}, r.name), h('div', { class: 'meter' }, h('i', { style: { width: `${r.part * 100}%` } })), h('p', {}, r.next ? `עוד ${r.next.xp - t.xp} נקודות ל${r.next.name}` : 'אין יותר מהיר מזה')),
       h('ol', { class: 'ranks', 'aria-hidden': 'true' }, RANKS.map((x, i) => h('li', { class: i <= r.i ? 'on' : '', style: { '--i': String(i) } }, x.name)))),
-    h('dl', { class: 'facts wide' }, ([[String(streak(s)), 'ימים ברצף'], [t.notes.toLocaleString('he-IL'), 'תווים שקראתם'], [String(Math.round(t.secs / 60)), 'דקות נגינה'], [String(readingLevel()), `רמת קריאה מתוך ${LEVELS.length}`]] as const).map(([v, k]) => h('div', {}, h('dd', {}, v), h('dt', {}, k)))),
+    h('dl', { class: 'facts wide' }, ([[String(streak(s)), 'ימים ברצף'], [t.notes.toLocaleString('he-IL'), 'תווים שקראתם'], [String(Math.round(t.secs / 60)), 'דקות נגינה'], [String(readingLevel()), `רמת קריאה מתוך ${levels.length}`]] as const).map(([v, k]) => h('div', {}, h('dd', {}, v), h('dt', {}, k)))),
     h('h2', { class: 'sec' }, met ? `${solid} תווים כבר יושבים` : 'מפת התווים שלכם'),
     h('p', { class: 'soft' }, met ? 'שחור מלא: מזהים מיד. צבעוני: עוד מהססים. חיוור: עוד לא נפגשתם.' : 'כל תו שתלמדו יתמלא כאן.', slow.length ? ` הכי איטיים: ${slow.map(k => pitchName(parse(k), s.settings.names)).join(', ')}.` : ''),
-    h('div', { class: 'maps' }, G.sheet.el, F.sheet.el),
+    h('div', { class: 'maps' }, sheets.map(m => m.sheet.el)),
     s.reading.hist.length > 2 ? [h('h2', { class: 'sec' }, 'רמת הקריאה לאורך הזמן'), chart(s.reading.hist)] : null,
     h('h2', { class: 'sec' }, 'שנים־עשר השבועות האחרונים'),
     h('div', { class: 'cal', role: 'img', 'aria-label': `${t.days} ימי אימון` }, Array(start).fill(0).map(() => h('i', { class: 'pad' })), days.map(k => { const x = dayTotal(s, k).xp; return h('i', { class: s.freezes.used[k] ? 'ice' : `x${!x ? 0 : x < s.settings.goal * 0.5 ? 1 : x < s.settings.goal ? 2 : 3}`, title: `${k.split('-').reverse().join('.')}: ${x} נקודות` }); })),
     h('h2', { class: 'sec' }, `הישגים: ${Object.keys(s.badges).length} מתוך ${BADGES.length}`),
     h('ul', { class: 'badges' }, BADGES.map(b => h('li', { class: s.badges[b.id] ? 'on' : '' }, h('span', { class: 'bd' }, s.badges[b.id] ? icon('star') : icon('lock')), h('strong', {}, b.name), h('small', {}, b.how)))));
-  return { el, after: () => scrollTo(0, 0), off: () => { G.sheet.destroy(); F.sheet.destroy(); } };
+  return { el, after: () => scrollTo(0, 0), off: () => sheets.forEach(m => m.sheet.destroy()) };
 }
 const parse = (k: string) => parsePitch(k.slice(2));
 

@@ -12,6 +12,7 @@ import { practice } from './ui/practice';
 import { prefs } from './ui/prefs';
 import { progress } from './ui/progress';
 import { store } from './ui/store';
+import { switcher } from './ui/switcher';
 
 type Tab = 'path' | 'practice' | 'progress' | 'prefs';
 const TABS: { id: Tab; name: string; ic: string; make: () => { el: HTMLElement; after: () => void; off: () => void } }[] = [
@@ -27,7 +28,8 @@ const nav = h('nav', { class: 'tabs', 'aria-label': 'ראשי' }, h('div', { cla
 root.append(nav, h('div', { class: 'mid' }, top, main), side, over);
 
 let tab: Tab = 'path', view: ReturnType<typeof home> | null = null;
-const chrome = () => { fill(top, strip()); fill(side, ...todayPanel()); };
+let inst = store.id;
+const chrome = () => { fill(top, strip(), switcher()); fill(side, ...todayPanel()); };
 function open(t: Tab) {
   view?.off(); tab = t;
   const def = TABS.find(x => x.id === t)!;
@@ -37,11 +39,13 @@ function open(t: Tab) {
 const route = () => { const t = location.hash.slice(1) as Tab; open(TABS.some(x => x.id === t) ? t : 'path'); };
 
 play.layer.show = el => { fill(over, el); over.hidden = false; document.body.classList.add('busy'); };
-play.layer.hide = () => { fill(over); over.hidden = true; document.body.classList.remove('busy'); open(tab); };
+play.layer.hide = () => { fill(over); over.hidden = true; document.body.classList.remove('busy'); inst = store.id; open(tab); };
 store.on(() => {
   // this person already set things up on another device
   if (store.s.onboarded && over.querySelector('.onboard')) { play.layer.hide(); return; }
   if (!over.hidden) return;
+  // another instrument is another path: start at its own "continue here"
+  if (store.id !== inst) { inst = store.id; open(tab); return; }
   chrome();
   // progress arriving from another device redraws the page, but never under someone changing settings
   if (tab !== 'prefs') { const y = scrollY; view?.off(); view = TABS.find(x => x.id === tab)!.make(); fill(main, view.el); view.after(); scrollTo(0, y); }

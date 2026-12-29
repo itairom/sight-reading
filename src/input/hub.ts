@@ -1,4 +1,5 @@
 import { audio } from '../audio/engine';
+import { heardAs, type InstId, TRANSPOSE } from '../music/instrument';
 import { NoteTracker } from './detect';
 
 export type Source = 'touch' | 'keys' | 'midi' | 'mic';
@@ -15,6 +16,15 @@ class InputHub {
   /** Play MIDI notes through the app: for controllers with no sound of their own. */
   midiSound = false;
   private access: MIDIAccess | null = null;
+  private inst: InstId = 'piano';
+  private buf = new Float32Array(8192);
+  setInstrument(inst: InstId) {
+    this.inst = inst;
+    if (this.tracker) this.tracker.snap = (m, e) => heardAs(this.inst, m, e);
+  }
+  get transpose() { return TRANSPOSE[this.inst]; }
+  /** The sounding pitch right now, for the tuner. Null while quiet or unclear. */
+  pitchNow() { return this.tracker && this.tracker.level > this.tracker.gate ? this.tracker.pitch(this.buf) : null; }
   private stream: MediaStream | null = null; private poll = 0; tracker: NoteTracker | null = null;
 
   on(f: Listener) { this.subs.add(f); return () => { this.subs.delete(f); }; }
@@ -64,10 +74,11 @@ class InputHub {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     } catch (e) { this.mic = (e as Error).name === 'NotFoundError' ? 'missing' : 'blocked'; this.ping(); return this.mic; }
-    const c = audio.ctx, an = c.createAnalyser(), buf = new Float32Array(8192);
+    const c = audio.ctx, an = c.createAnalyser(), buf = this.buf;
     an.fftSize = 8192;
     c.createMediaStreamSource(this.stream).connect(an);
     this.tracker = new NoteTracker(c.sampleRate);
+    this.setInstrument(this.inst);
     let last = 0;
     const loop = () => {
       const t = c.currentTime;
@@ -76,7 +87,7 @@ class InputHub {
       an.getFloatTimeDomainData(buf);
       const heard = this.tracker!.process(buf, t);
       this.micLevel = this.tracker!.level;
-      for (const h of heard) this.press(h.midi, 'mic', 0.7, h.t - 0.02);
+      for (const h of heard) this.press(h.midi - this.transpose, 'mic', 0.7, h.t - 0.02);
     };
     // a timer, not animation frames: listening must not slow down when drawing does
     this.poll = window.setInterval(loop, 15);
@@ -88,6 +99,6 @@ class InputHub {
     this.stream?.getTracks().forEach(t => t.stop());
     this.stream = null; this.tracker = null; this.mic = 'off'; this.micLevel = 0; this.ping();
   }
-  expect(midis: number[], poly: boolean) { this.tracker?.expect(midis, poly); }
+  expect(midis: number[], poly: boolean) { this.tracker?.expect(midis.map(m => m + this.transpose), poly); }
 }
 export const input = new InputHub();

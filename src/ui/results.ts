@@ -35,7 +35,7 @@ export function results(o: Outcome, gain: ReturnType<typeof award>): HTMLElement
   if (o.combo && o.combo >= 5) facts.push([String(o.combo), 'תווים ברצף']);
   if (avg) facts.push([avg.toFixed(1), 'שניות לתו']);
   const news: Node[] = [];
-  if (gain.rankUp) { const v = VOICES.find(x => x.rank === store.rank.i); news.push(h('p', { class: 'news' }, h('b', {}, `דרגה חדשה: ${gain.rankUp.name}`), v ? ` נפתח צליל: ${v.name}` : '')); }
+  if (gain.rankUp) { const v = store.id === 'piano' ? VOICES.find(x => x.rank === store.rank.i) : undefined; news.push(h('p', { class: 'news' }, h('b', {}, `דרגה חדשה: ${gain.rankUp.name}`), v ? ` נפתח צליל: ${v.name}` : '')); }
   if (gain.firstToday && n > 1) news.push(h('p', { class: 'news' }, icon('flame'), h('b', {}, `${n} ימים ברצף`)));
   for (const b of gain.badges as Badge[]) news.push(h('p', { class: 'news' }, h('b', {}, `הישג: ${b.name}`), ` ${b.how}`));
   if (gain.goalHit) news.push(h('p', { class: 'news' }, h('b', {}, 'היעד היומי הושלם')));

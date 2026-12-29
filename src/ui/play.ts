@@ -1,29 +1,29 @@
 import { audio } from '../audio/engine';
-import { LESSONS, type Lesson, WORLDS } from '../game/curriculum';
+import type { Lesson } from '../game/curriculum';
 import { dayKey } from '../game/state';
-import { generate, LEVELS } from '../music/generate';
+import { generate } from '../music/generate';
 import { hash } from '../music/rng';
 import { type Score } from '../music/score';
-import { songById, songScore } from '../music/songs';
 import { input } from '../input/hub';
 import { Aborted, h } from './dom';
 import { toast } from './fx';
 import { award, type Outcome, results } from './results';
 import { Session } from './session';
-import { runStep, sprint, tempoRun, waitSong } from './steps';
-import { store } from './store';
+import { runStep, songFor, sprint, tempoRun, waitSong } from './steps';
+import { say, store } from './store';
 
 /** Full-screen layer above the tabs. main.ts provides it. */
 export const layer = { show: (_el: HTMLElement) => {}, hide: () => {} };
-const colorsOf = (i: number) => { const w = WORLDS[i]!; return { bg: w.bg, ink: w.ink, acc: w.acc }; };
-export const currentWorld = () => store.next()?.world ?? WORLDS.length - 1;
+const colorsOf = (i: number) => { const w = store.inst.worlds[i]!; return { bg: w.bg, ink: w.ink, acc: w.acc }; };
+export const currentWorld = () => store.next()?.world ?? store.inst.worlds.length - 1;
+const levels = () => store.inst.levels;
 
 async function run(colors: Outcome['colors'], body: (s: Session) => Promise<void>, extra?: Node): Promise<boolean> {
   audio.unlock();
   const s = new Session(colors, () => { layer.hide(); }, extra);
   layer.show(s.el);
   try {
-    if (store.s.settings.input === 'mic' && await input.startMic() !== 'on') toast('אין גישה למיקרופון. אפשר לנגן על המסך');
+    if (store.input === 'mic' && await input.startMic() !== 'on') toast('אין גישה למיקרופון. אפשר לנגן על המסך');
     if (s.signal.aborted) return false;
     await body(s); return true;
   }
@@ -39,22 +39,25 @@ export function resumeOf(l: Lesson) {
   return r?.id === l.id && r.step > 0 && r.step < l.steps.length && Date.now() - r.at < 14 * 864e5 ? r : null;
 }
 export async function playLesson(l: Lesson, exam = false, restart = false) {
-  const colors = colorsOf(l.world);
+  const colors = colorsOf(l.world), { lessons: LESSONS, worlds: WORLDS } = store.inst;
+  // a lesson played ahead of the path is a visit: it keeps its stars but moves neither the path nor the bookmark
+  const here = store.next(), was = store.s.lessons[l.id];
+  const early = !exam && !!here && LESSONS.indexOf(l) > LESSONS.indexOf(here) && (!was || !!was.early);
   await run(colors, async s => {
-    s.labels = l.world === 0 && l.index < 3 ? 'all' : 'c';
-    const steps = exam ? l.steps.filter(x => x.t === 'song' && x.mode === 'tempo' && !x.hands).slice(-1) : l.steps;
-    const t = s.tally, back = exam || restart ? null : resumeOf(l);
+    s.labels = (store.id === 'piano' ? l.world === 0 && l.index < 3 : l.guide || l.world === 0) ? 'all' : 'c';
+    const steps = exam ? l.steps.filter(x => (x.t === 'song' && x.mode === 'tempo' && !x.hands) || (x.t === 'play' && x.mode === 'tempo')).slice(-1) : l.steps;
+    const t = s.tally, back = exam || restart || early ? null : resumeOf(l);
     if (back) { Object.assign(t, { hits: back.hits, total: back.total, maxCombo: back.maxCombo, ms: [...back.ms] }); toast('ממשיכים מהמקום שעצרתם'); }
     for (const [i, st] of steps.entries()) {
       if (back && i < back.step) continue;
       s.progress(i / steps.length);
       await runStep(s, st, f => s.progress((i + f) / steps.length));
       s.progress((i + 1) / steps.length);
-      if (!exam && i + 1 < steps.length) { store.s.resume = { id: l.id, step: i + 1, hits: t.hits, total: t.total, maxCombo: t.maxCombo, ms: t.ms.map(Math.round), at: Date.now() }; s.bank(); }
+      if (!exam && !early && i + 1 < steps.length) { store.s.resume = { id: l.id, step: i + 1, hits: t.hits, total: t.total, maxCombo: t.maxCombo, ms: t.ms.map(Math.round), at: Date.now() }; s.bank(); }
     }
     const acc = t.total ? Math.min(1, t.hits / t.total) : 1, pass = exam ? acc >= 0.75 : acc >= (l.boss ? 0.55 : 0.4);
     const { ms, maxCombo } = t;
-    if (!exam) store.s.resume = { id: '', step: 0, hits: 0, total: 0, maxCombo: 0, ms: [], at: Date.now() };
+    if (!exam && !early) store.s.resume = { id: '', step: 0, hits: 0, total: 0, maxCombo: 0, ms: [], at: Date.now() };
     s.close();
     if (exam) {
       if (pass) store.s.open[l.world + 1] ??= Date.now();
@@ -65,7 +68,7 @@ export async function playLesson(l: Lesson, exam = false, restart = false) {
     const xp = pass ? Math.round((10 + stars * 4 + Math.min(10, Math.floor(maxCombo / 5)) + (l.boss ? 12 : 0)) * (old && old.stars >= stars ? 0.6 : 1)) : 4;
     const d = store.today();
     if (pass) {
-      store.s.lessons[l.id] = { stars: Math.max(stars, old?.stars ?? 0), best: Math.max(acc, old?.best ?? 0), n: (old?.n ?? 0) + 1, at: Date.now() };
+      store.s.lessons[l.id] = { stars: Math.max(stars, old?.stars ?? 0), best: Math.max(acc, old?.best ?? 0), n: (old?.n ?? 0) + 1, at: Date.now(), ...(early ? { early: true } : {}) };
       d.lessons++; if (acc >= 0.999 && t.total >= 8) d.perfect++;
       if (l.song) bestSong(l.song, acc);
     }
@@ -73,9 +76,9 @@ export async function playLesson(l: Lesson, exam = false, restart = false) {
     const end = l.boss && !old && pass;
     show({
       colors, stars, accuracy: acc, xp, combo: maxCombo, ms, pass,
-      title: !pass ? 'כמעט' : end ? (l.world === 11 ? 'סיימתם את המסלול' : `פרק ${l.world + 1} מאחוריכם`) : l.title,
-      sub: !pass ? l.song ? 'השיר הזה צריך עוד סיבוב. אפשר להאט אותו לפני שמתחילים.' : 'עוד סיבוב אחד וזה יתחיל לשבת. בקטעים בקצב אפשר להאט לפני שמתחילים.' : end ? (l.world === 11 ? 'מכאן קוראים כל יום משהו חדש.' : `הבא בתור: ${WORLDS[l.world + 1]!.title}`) : stars === 3 ? 'שלושה כוכבים. אין מה להוסיף.' : stars === 2 ? 'עוד קצת דיוק ויש שלושה כוכבים.' : 'עבר. שווה לחזור אליו מחר.',
-      primary: !pass ? { label: 'לנסות שוב', run: () => void playLesson(l) } : next ? { label: `הבא: ${next.title}`, run: () => void playLesson(next) } : { label: 'לתרגול', run: layer.hide },
+      title: !pass ? 'כמעט' : end ? (l.world === WORLDS.length - 1 ? 'סיימתם את המסלול' : `פרק ${l.world + 1} מאחוריכם`) : say(l.title),
+      sub: !pass ? l.song ? 'השיר הזה צריך עוד סיבוב. אפשר להאט אותו לפני שמתחילים.' : 'עוד סיבוב אחד וזה יתחיל לשבת. בקטעים בקצב אפשר להאט לפני שמתחילים.' : end ? (l.world === WORLDS.length - 1 ? 'מכאן קוראים כל יום משהו חדש.' : `הבא בתור: ${say(WORLDS[l.world + 1]!.title)}`) : stars === 3 ? 'שלושה כוכבים. אין מה להוסיף.' : stars === 2 ? 'עוד קצת דיוק ויש שלושה כוכבים.' : 'עבר. שווה לחזור אליו מחר.',
+      primary: !pass ? { label: 'לנסות שוב', run: () => void playLesson(l) } : next ? { label: `${early ? 'חזרה אל' : 'הבא'}: ${say(next.title)}`, run: () => void playLesson(next) } : { label: 'לתרגול', run: layer.hide },
       secondary: pass && stars < 3 ? { label: 'שוב, לשלושה כוכבים', run: () => void playLesson(l) } : { label: 'למסלול', run: layer.hide },
     }, g);
   });
@@ -83,10 +86,12 @@ export async function playLesson(l: Lesson, exam = false, restart = false) {
 
 function bestSong(id: string, acc: number) { const o = store.s.songs[id]; if (!o || acc > o.best) store.s.songs[id] = { best: acc, at: Date.now() }; }
 
+/** The lesson of the current instrument that teaches a song. */
+export const songLesson = (id: string) => store.inst.lessons.find(l => l.song === id)!;
 export async function playSong(id: string, mode: 'wait' | 'tempo', hands: 'r' | 'l' | 'both') {
-  const w = songById(id).level - 1, colors = colorsOf(w);
+  const l = songLesson(id), colors = colorsOf(l.world), oct = l.steps.flatMap(x => (x.t === 'song' ? [x.oct] : []))[0];
   await run(colors, async s => {
-    const score = songScore(id);
+    const score = songFor(id, oct);
     let acc: number;
     if (mode === 'wait') { await waitSong(s, score, hands); acc = s.tally.total ? s.tally.hits / s.tally.total : 1; }
     else acc = (await tempoRun(s, score, { hands, onProgress: f => s.progress(f) })).accuracy;
@@ -101,10 +106,10 @@ export async function playSong(id: string, mode: 'wait' | 'tempo', hands: 'r' | 
 // ---- the endless ladder
 /** Highest reading level the lessons have prepared the player for. */
 export const levelCap = () => currentWorld() + 1;
-export const readingLevel = () => Math.max(1, Math.min(LEVELS.length, levelCap(), Math.floor(store.s.reading.rating)));
+export const readingLevel = () => Math.max(1, Math.min(levels().length, levelCap(), Math.floor(store.s.reading.rating)));
 function rate(acc: number, level: number) {
   const r = store.s.reading, by = acc >= 0.92 ? 0.34 : acc >= 0.82 ? 0.2 : acc >= 0.7 ? 0.06 : acc >= 0.5 ? -0.08 : -0.2;
-  const next = Math.max(1, Math.min(LEVELS.length + 0.99, Math.max(level, Math.min(r.rating, level + 0.99)) + by));
+  const next = Math.max(1, Math.min(levels().length + 0.99, Math.max(level, Math.min(r.rating, level + 0.99)) + by));
   store.s.reading = { rating: Math.round(next * 100) / 100, at: Date.now(), hist: [...r.hist, [Date.now(), Math.round(next * 100) / 100] as [number, number]].slice(-200) };
   return by;
 }
@@ -112,18 +117,18 @@ function rate(acc: number, level: number) {
 export async function playEndless() {
   await run(colorsOf(readingLevel() - 1), async s => {
     for (;;) {
-      const lv = readingLevel(), { name, spec } = LEVELS[lv - 1]!, before = store.s.reading.rating;
+      const lv = readingLevel(), { name, spec } = levels()[lv - 1]!, before = store.s.reading.rating;
       s.clear();
       const score = generate(spec, Math.floor(Math.random() * 1e9));
       const st = await tempoRun(s, score, { single: true, title: h('span', {}, h('b', {}, `רמה ${lv}`), ` ${score.title}`), onProgress: f => s.progress(f) });
       rate(st.accuracy, lv);
       const xp = Math.round((4 + lv) * Math.max(0.2, st.accuracy)); store.today().xp += xp;
       const got = store.claimBadges(); store.save();
-      const now = readingLevel(), up = now > lv, capped = store.s.reading.rating >= levelCap() + 1 && levelCap() < LEVELS.length;
+      const now = readingLevel(), up = now > lv, capped = store.s.reading.rating >= levelCap() + 1 && levelCap() < levels().length;
       s.clear(); s.progress(0);
       const part = (store.s.reading.rating % 1) * 100;
       s.stage.append(h('div', { class: 'ladder' },
-        h('div', { class: 'big' }, String(now)), h('h2', {}, up ? `עליתם לרמה ${now}: ${LEVELS[now - 1]!.name}` : name),
+        h('div', { class: 'big' }, String(now)), h('h2', {}, up ? `עליתם לרמה ${now}: ${levels()[now - 1]!.name}` : name),
         h('div', { class: 'meter' }, h('i', { style: { width: `${Math.min(100, part)}%` } })),
         h('p', { class: 'soft' }, capped ? `פרק ${levelCap() + 1} במסלול יפתח את רמה ${levelCap() + 1}` : store.s.reading.rating > before ? 'הסולם מתקדם' : store.s.reading.rating < before ? 'ירדנו מעט. הבא יהיה נוח יותר' : 'נשארנו באותו מקום'),
         h('p', {}, h('b', {}, `+${xp} נקודות`), got.length ? ` · הישג: ${got.map(b => b.name).join(', ')}` : '')));
@@ -135,7 +140,7 @@ export async function playEndless() {
 
 export function dailyScore(): Score {
   const day = dayKey();
-  return generate(LEVELS[readingLevel() - 1]!.spec, hash(`daily ${day}`));
+  return generate(levels()[readingLevel() - 1]!.spec, hash(`daily ${day}${store.id === 'piano' ? '' : ` ${store.id}`}`));
 }
 export async function playDaily() {
   const day = dayKey(), w = currentWorld(), colors = colorsOf(w);

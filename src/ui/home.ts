@@ -1,5 +1,5 @@
 import { chestReady, questsFor } from '../game/challenges';
-import { LESSONS, type Lesson, type World, WORLDS } from '../game/curriculum';
+import type { Lesson, World } from '../game/curriculum';
 import { dayKey, dayTotal, freezesLeft, shiftDay, streak } from '../game/state';
 import { h, svgEl } from './dom';
 import { dialog, toast } from './fx';
@@ -79,31 +79,31 @@ const DISC = '<svg viewBox="0 0 120 120" aria-hidden="true"><circle class="d0" c
 
 function nodeFor(l: Lesson, isNext: boolean) {
   const done = store.s.lessons[l.id], open = store.unlocked(l);
-  const el = h('button', { class: `node${done ? ' done' : ''}${isNext ? ' next' : ''}${open ? '' : ' locked'}${l.boss ? ' boss' : ''}${l.song && !l.boss ? ' song' : ''}`, 'data-id': l.id, 'aria-label': `${l.title}${done ? `, ${done.stars} כוכבים` : open ? '' : ', נעול'}`, onclick: () => openLesson(l) },
+  const el = h('button', { class: `node${done ? ' done' : ''}${isNext ? ' next' : ''}${open ? '' : ' locked'}${l.boss ? ' boss' : ''}${l.song && !l.boss ? ' song' : ''}`, 'data-id': l.id, 'aria-label': `${say(l.title)}${done ? `, ${done.stars} כוכבים` : open ? '' : ', נעול'}`, onclick: () => openLesson(l) },
     h('span', { class: 'shape', html: l.boss ? DISC : HEAD }),
     h('span', { class: 'face' }, l.boss ? null : done ? icon('check') : open ? icon('play') : icon('lock')),
-    h('span', { class: 'lab' }, h('b', {}, l.title), done ? h('small', { class: 'mini' }, [0, 1, 2].map(i => h('i', { class: i < done.stars ? 'on' : '' }, icon('star')))) : isNext ? h('small', {}, resumeOf(l) ? 'ממשיכים כאן' : 'מתחילים כאן') : l.song ? h('small', {}, 'שיר') : null));
+    h('span', { class: 'lab' }, h('b', {}, say(l.title)), done ? h('small', { class: 'mini' }, [0, 1, 2].map(i => h('i', { class: i < done.stars ? 'on' : '' }, icon('star')))) : isNext ? h('small', {}, resumeOf(l) ? 'ממשיכים כאן' : 'מתחילים כאן') : l.song ? h('small', {}, 'שיר') : null));
   return el;
 }
 function openLesson(l: Lesson) {
-  const w = WORLDS[l.world]!;
-  if (!store.unlocked(l)) { const prev = LESSONS[LESSONS.indexOf(l) - 1]; toast(prev ? `קודם: ${prev.title}` : 'נעול'); return; }
-  const done = store.s.lessons[l.id], back = resumeOf(l);
+  const { lessons, worlds } = store.inst, w = worlds[l.world]!;
+  const done = store.s.lessons[l.id], back = resumeOf(l), locked = !store.unlocked(l), prev = lessons[lessons.indexOf(l) - 1];
   dialog(close => [
-    h('small', { class: 'soft' }, `פרק ${w.n}, שיעור ${l.index + 1}`), h('h2', {}, l.title), h('p', {}, say(l.about)),
+    h('small', { class: 'soft' }, `פרק ${w.n}, שיעור ${l.index + 1}`), h('h2', {}, say(l.title)), h('p', {}, say(l.about)),
+    locked ? h('p', { class: 'soft' }, icon('lock'), ` עוד לא הגעתם לכאן. קודם בתור: ${say(prev!.title)}. אפשר לנגן בכל זאת, והמקום שלכם במסלול יישמר.`) : null,
     done ? h('p', { class: 'soft' }, `השיא: ${Math.round(done.best * 100)}% · ${done.stars} כוכבים`) : null,
-    h('button', { class: 'go', onclick: () => { close(); void playLesson(l); } }, back ? `להמשיך משלב ${back.step + 1} מתוך ${l.steps.length}` : done ? 'לנגן שוב' : 'מתחילים'),
+    h('button', { class: locked ? 'ghost-b' : 'go', onclick: () => { close(); void playLesson(l); } }, locked ? 'לנגן בכל זאת' : back ? `להמשיך משלב ${back.step + 1} מתוך ${l.steps.length}` : done ? 'לנגן שוב' : 'מתחילים'),
     back ? h('button', { class: 'ghost-b', onclick: () => { close(); void playLesson(l, false, true); } }, 'מההתחלה') : null,
   ].filter(Boolean) as Node[], 'lesson');
   const box = document.querySelector<HTMLElement>('.dlg.lesson');
   box?.style.setProperty('--wbg', w.bg); box?.style.setProperty('--wink', w.ink); box?.style.setProperty('--wacc', w.acc);
 }
 export function home(): { el: HTMLElement; after: () => void; off: () => void } {
-  const next = store.next(), el = h('div', { class: 'path' }), curWorld = next?.world ?? WORLDS.length - 1;
+  const WORLDS = store.inst.worlds, next = store.next(), el = h('div', { class: 'path' }), curWorld = next?.world ?? WORLDS.length - 1;
   const secs = WORLDS.map(w => {
     const done = w.lessons.filter(l => store.s.lessons[l.id]).length, stars = w.lessons.reduce((a, l) => a + (store.s.lessons[l.id]?.stars ?? 0), 0), shut = !store.unlocked(w.lessons[0]!);
     const sec = h('section', { class: `world${shut ? ' shut' : ''}`, style: { '--wbg': w.bg, '--wink': w.ink, '--wacc': w.acc }, 'data-w': String(w.n) },
-      h('header', {}, h('span', { class: 'wn', 'aria-hidden': 'true' }, String(w.n)), h('div', {}, h('h2', {}, w.title), h('p', {}, w.sub),
+      h('header', {}, h('span', { class: 'wn', 'aria-hidden': 'true' }, String(w.n)), h('div', {}, h('h2', {}, say(w.title)), h('p', {}, say(w.sub)),
         shut && w.n - 2 <= curWorld + 2 ? h('button', { class: 'jump', onclick: () => jump(w) }, 'כבר יודעים את זה? מבחן קפיצה') : done ? h('small', {}, `${done} מתוך ${w.lessons.length} · ${stars} כוכבים`) : null)),
       w.lessons.map(l => nodeFor(l, l === next)));
     el.append(sec);
@@ -119,7 +119,7 @@ export function home(): { el: HTMLElement; after: () => void; off: () => void } 
   };
 }
 function jump(w: World) {
-  const boss = WORLDS[w.n - 2]!.lessons.at(-1)!;
-  dialog(close => [h('h2', {}, `קפיצה לפרק ${w.n}`), h('p', {}, `מנגנים את "${boss.title}" פעם אחת, בקצב. 75% דיוק פותחים את "${w.title}".`),
+  const boss = store.inst.worlds[w.n - 2]!.lessons.at(-1)!;
+  dialog(close => [h('h2', {}, `קפיצה לפרק ${w.n}`), h('p', {}, `מנגנים את "${say(boss.title)}" פעם אחת, בקצב. 75% דיוק פותחים את "${say(w.title)}".`),
     h('button', { class: 'go', onclick: () => { close(); void playLesson(boss, true); } }, 'לנסות'), h('button', { class: 'ghost-b', onclick: close }, 'לא עכשיו')], 'center');
 }

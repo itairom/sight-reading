@@ -4,7 +4,10 @@
   addEventListener('error', e => !/ResizeObserver loop/.test(e.message) && errs.push(`${e.message} ${e.filename?.split('/').pop()}:${e.lineno}`));
   addEventListener('unhandledrejection', e => errs.push(`promise: ${e.reason?.stack ?? e.reason}`));
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const s = P.store.s; s.onboarded = true; P.store.save(); P.layer.hide();
+  const [only, part, inst = 'piano'] = location.hash.slice(1).split(':'), [k, of] = (part || '0/1').split('/').map(Number); // e.g. #lessons:0/4:guitar
+  P.store.root.onboarded = true; P.store.setInstrument(inst); if (inst !== 'piano') P.store.setInput('touch'); // headless has no microphone to grant
+  P.layer.hide();
+  const lessons = P.store.inst.lessons;
   const run = async (name, start, end = '.result', ms = 900000) => {
     const n = errs.length, t = performance.now();
     void start(); await wait(300);
@@ -16,11 +19,10 @@
     if (!ok) { document.querySelector('.ib')?.click(); await wait(300); }
     P.layer.hide(); await wait(100);
   };
-  const [only, part] = location.hash.slice(1).split(':'), [k, of] = (part ?? '0/1').split('/').map(Number); // e.g. #lessons:0/4
-  if (!only || only === 'lessons') for (const l of P.LESSONS.filter((_, i) => i % of === k)) await run(`${l.id} ${l.title}`, () => P.playLesson(l));
+  if (!only || only === 'lessons') for (const l of lessons.filter((_, i) => i % of === k)) await run(`${l.id} ${l.title}`, () => P.playLesson(l));
   if (!only || only === 'modes') {
     await run('daily', () => P.playDaily()); await run('sprint', () => P.playSprint()); await run('weak', () => P.playWeak());
-    await run('song tempo', () => P.playSong('minuet', 'tempo', 'both')); await run('song wait left', () => P.playSong('minuet', 'wait', 'l'));
+    await run('song tempo', () => P.playSong('minuet', 'tempo', 'both')); await run('song wait left', () => P.playSong('minuet', 'wait', inst === 'piano' ? 'l' : 'both') /* one line, one hand */);
     await run('endless', () => P.playEndless(), '.ladder');
   }
   const st = P.store.s;

@@ -1,7 +1,7 @@
 // Paste into the page at /?dev. Plays whatever the app asks for, like a (mostly) good student.
 // The app tells the listener which notes it expects: that is how the robot knows what to play.
 window.botWant = [];
-Object.defineProperty(window.prima.input, 'tracker', { get: () => ({ expect(m) { window.botWant = m; window.botHook?.(m); }, process() { return []; }, level: 0 }), set() {} });
+Object.defineProperty(window.prima.input, 'tracker', { get: () => ({ expect(sounding) { const m = sounding.map(x => x - window.prima.input.transpose); window.botWant = m; window.botHook?.(m); }, process() { return []; }, level: 0 }), set() {} });
 window.bot = (miss = 0) => {
   const { input } = window.prima; let want = window.botWant ?? [], seen = new Map(), last = null, at = 0;
   window.botHook = m => { want = m; };

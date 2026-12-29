@@ -45,6 +45,8 @@ export class NoteTracker {
   private expected: number[] = []; private poly = false;
   private since = new Map<number, number>(); private now = 0;
   gate = 0.006;
+  /** Turns a detected pitch into the note to report. The default trusts the page's octave. */
+  snap = (heard: number, expected: number[]) => (expected.includes(heard) ? heard : expected.find(m => mod(m - heard, 12) === 0) ?? heard);
   level = 0;
 
   constructor(readonly sr: number) {}
@@ -90,7 +92,7 @@ export class NoteTracker {
     const legato = p.midi !== this.lastEmit && mod(p.midi - this.lastEmit, 12) !== 0;
     if (!fresh && !(legato && p.clarity > 0.93)) return [];
     // The autocorrelation sometimes lands an octave off on real pianos: trust the page's octave.
-    const snap = this.expected.includes(p.midi) ? p.midi : this.expected.find(m => mod(m - p.midi, 12) === 0) ?? p.midi;
+    const snap = this.snap(p.midi, this.expected);
     this.emitted.add(snap); this.lastEmit = p.midi; this.pendingWrong = false;
     return [{ midi: snap, t: fresh ? this.onset : t - 0.06, right: this.expected.includes(snap) }];
   }
@@ -142,7 +144,7 @@ export class NoteTracker {
   }
 
   /** McLeod pitch method on the last 4096 samples. */
-  pitch(x: Float32Array): { midi: number; clarity: number } | null {
+  pitch(x: Float32Array): { midi: number; clarity: number; freq: number } | null {
     const { re, im } = this, off = N - M;
     let mean = 0;
     for (let i = 0; i < M; i++) mean += x[off + i]!;
@@ -170,6 +172,6 @@ export class NoteTracker {
     const [k, clarity] = peaks.find(p => p[1] >= top * 0.93)!;
     const a = nsdf[k - 1]!, b = nsdf[k]!, c = nsdf[k + 1] ?? b, shift = (a - c) / (2 * (a - 2 * b + c) || 1);
     const f = this.sr / (k + shift);
-    return { midi: Math.round(69 + 12 * Math.log2(f / 440)), clarity };
+    return { midi: Math.round(69 + 12 * Math.log2(f / 440)), clarity, freq: f };
   }
 }

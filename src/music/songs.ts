@@ -81,8 +81,10 @@ export const songById = (id: string) => {
   return s;
 };
 
-export function songScore(id: string): Score {
-  const s = songById(id), r = s.r ? parseLine(s.r) : null, l = s.l ? parseLine(s.l) : null;
+/** `mono` keeps only the tune, for one-line instruments; `oct` moves it up or down by octaves. */
+export function songScore(id: string, o: { mono?: boolean; oct?: number } = {}): Score {
+  const s = songById(id), r = s.r ? parseLine(s.r) : null, l = s.l && !o.mono ? parseLine(s.l) : null;
+  if (o.mono) for (const e of r?.flat() ?? []) { delete e.f; e.p = e.p.slice(-1).map(p => ({ ...p, step: p.step + 7 * (o.oct ?? 0) })); }
   const n = Math.max(r?.length ?? 0, l?.length ?? 0);
   const m: Measure[] = Array.from({ length: n }, (_, i) => ({ r: r?.[i] ?? [], l: l?.[i] ?? [] }));
   return {

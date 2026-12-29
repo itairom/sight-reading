@@ -5,6 +5,7 @@ import { pitchName, spell } from '../music/pitch';
 import { fill, h } from './dom';
 import { toast } from './fx';
 import { icon } from './icons';
+import { tuner } from './tuner';
 import { store } from './store';
 
 type Opt<T> = [T, string];
@@ -17,22 +18,25 @@ const line = (title: string, note: string, ctl: Node) => h('div', { class: 'pref
 function toggle(id: string, title: string, note: string, on: boolean, set: (v: boolean) => void) {
   return h('label', { class: 'pref' }, h('div', {}, h('strong', {}, title), note ? h('small', {}, note) : null), h('input', { type: 'checkbox', role: 'switch', id, checked: on, onchange: (e: Event) => set((e.target as HTMLInputElement).checked) }));
 }
-const put = <K extends keyof Settings>(k: K, v: Settings[K]) => { store.s.settings[k] = v; store.s.setAt = Date.now(); store.save(); };
+const put = <K extends keyof Settings>(k: K, v: Settings[K]) => { store.root.settings[k] = v; store.root.setAt = Date.now(); store.save(); };
 
 const MIDI_TEXT: Record<LinkState, string> = { off: 'חברו את הפסנתר בכבל USB ולחצו לחיבור', on: 'מחובר', missing: 'לא נמצא פסנתר. חברו כבל USB, והדליקו אותו', blocked: 'הדפדפן חסם גישה ל־MIDI בדף הזה', unsupported: 'הדפדפן הזה לא תומך ב־MIDI. בכרום זה עובד' };
-const MIC_TEXT: Record<LinkState, string> = { off: 'הניחו את המכשיר ליד הפסנתר ולחצו לבדיקה', on: 'מקשיב. נגנו צליל', missing: 'לא נמצא מיקרופון', blocked: 'אין הרשאה למיקרופון. אשרו אותו בדפדפן ונסו שוב', unsupported: 'אין כאן גישה למיקרופון' };
+const MIC_TEXT: Record<LinkState, string> = { off: 'הניחו את המכשיר ליד הכלי ולחצו לבדיקה', on: 'מקשיב. נגנו צליל', missing: 'לא נמצא מיקרופון', blocked: 'אין הרשאה למיקרופון. אשרו אותו בדפדפן ונסו שוב', unsupported: 'אין כאן גישה למיקרופון' };
 
 /** Choose how to play, with a live test. Used in onboarding and in settings. */
 export function inputPicker(onPick?: () => void): { el: HTMLElement; off: () => void } {
   const box = h('div', { class: 'inputs' }), test = h('div', { class: 'itest', role: 'status', 'aria-live': 'polite' });
-  const cards = ([['touch', 'keys', 'על המסך', 'מקלדת במסך, או מקשי המחשב'], ['midi', 'plug', 'פסנתר דיגיטלי', 'בכבל USB. הכי מדויק'], ['mic', 'mic', 'פסנתר אמיתי', 'המיקרופון מקשיב לנגינה']] as const).map(([v, ic, t, sub]) => {
-    const b = h('button', { class: 'icard', 'aria-pressed': String(store.s.settings.input === v), onclick: () => void choose(v) }, icon(ic), h('strong', {}, t), h('small', {}, sub));
+  const ways: [Settings['input'], string, string, string][] = store.id === 'piano'
+    ? [['touch', 'keys', 'על המסך', 'מקלדת במסך, או מקשי המחשב'], ['midi', 'plug', 'פסנתר דיגיטלי', 'בכבל USB. הכי מדויק'], ['mic', 'mic', 'פסנתר אמיתי', 'המיקרופון מקשיב לנגינה']]
+    : [['mic', 'mic', `${store.inst.name} אמיתית`, 'המיקרופון מקשיב לנגינה'], ['touch', 'keys', 'על המסך', store.id === 'guitar' ? 'מקישים על הצוואר' : 'מקישים על שמות התווים']];
+  const cards = ways.map(([v, ic, t, sub]) => {
+    const b = h('button', { class: 'icard', 'aria-pressed': String(store.input === v), onclick: () => void choose(v) }, icon(ic), h('strong', {}, t), h('small', {}, sub));
     b.dataset.v = v;
     return b;
   });
-  box.append(h('div', { class: 'icards' }, cards), test);
+  box.append(h('div', { class: `icards n${ways.length}` }, cards), test);
   const status = () => {
-    const v = store.s.settings.input;
+    const v = store.input;
     cards.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.v === v)));
     if (v === 'touch') fill(test, 'אפשר להחליף בכל רגע.');
     else if (v === 'midi' && window.claude && input.midi !== 'on') fill(test, 'בקישור של claude.ai אין גישה ל־MIDI. זה עובד בכרום בכתובת itairom.github.io/sight-reading. כאן אפשר להשתמש במיקרופון.');
@@ -40,7 +44,7 @@ export function inputPicker(onPick?: () => void): { el: HTMLElement; off: () => 
     else fill(test, h('span', { class: input.mic === 'on' ? 'good' : '' }, MIC_TEXT[input.mic]), input.mic === 'on' ? h('i', { class: 'lvl' }) : h('button', { class: 'ghost-b', onclick: () => void input.startMic() }, 'לבדוק'));
   };
   const choose = async (v: Settings['input']) => {
-    audio.unlock(); put('input', v);
+    audio.unlock(); store.setInput(v);
     if (v !== 'mic') input.stopMic();
     status(); onPick?.();
     if (v === 'midi') await input.startMidi();
@@ -53,18 +57,18 @@ export function inputPicker(onPick?: () => void): { el: HTMLElement; off: () => 
 }
 
 export function prefs(): { el: HTMLElement; after: () => void; off: () => void } {
-  const o = store.s.settings, pick = inputPicker(), rank = store.rank.i;
+  const o = store.s.settings, pick = inputPicker(), rank = store.rank.i, piano = store.id === 'piano';
   const code = h('textarea', { id: 'move-code', rows: '3', dir: 'ltr', placeholder: 'הדביקו כאן קוד ממכשיר אחר', 'aria-label': 'קוד התקדמות' });
   const el = h('div', { class: 'prefs' },
     h('h2', { class: 'sec' }, 'איך מנגנים'), pick.el,
-    toggle('p-midisound', 'צליל לפסנתר MIDI', 'למקלדות שליטה בלי צליל משלהן', o.midiSound, v => put('midiSound', v)),
+    piano ? toggle('p-midisound', 'צליל לפסנתר MIDI', 'למקלדות שליטה בלי צליל משלהן', o.midiSound, v => put('midiSound', v)) : line('כיוון', 'כדאי לכוון לפני כל אימון', h('button', { class: 'ghost-b', onclick: () => void tuner() }, 'לפתוח את הכוון')),
     toggle('p-phones', 'אני עם אוזניות', 'במצב מיקרופון: משאיר את הליווי והמטרונום', o.headphones, v => put('headphones', v)),
-    toggle('p-octave', 'להתעלם מה־octave', 'למקלדות קצרות: התו נחשב נכון בכל octave', o.octaveFree, v => put('octaveFree', v)),
+    !piano ? null : toggle('p-octave', 'להתעלם מה־octave', 'למקלדות קצרות: התו נחשב נכון בכל octave', o.octaveFree, v => put('octaveFree', v)),
     h('h2', { class: 'sec' }, 'תצוגה וצליל'),
     line('שמות התווים', '', seg('שמות התווים', o.names, [['do', 'דו רה מי'], ['abc', 'C D E']], v => put('names', v))),
     line('שמות על הקלידים', 'אוטומטי: רק בשיעורים הראשונים', seg('שמות על הקלידים', o.labels, [['auto', 'אוטומטי'], ['always', 'תמיד'], ['never', 'אף פעם']], v => put('labels', v))),
     toggle('p-sound', 'צלילים', '', o.sound, v => put('sound', v)),
-    line('צליל הפסנתר', 'צלילים חדשים נפתחים עם הדרגות', h('div', { class: 'voices' }, VOICES.map(v => h('button', { 'aria-pressed': String(o.voice === v.id), class: rank >= v.rank ? '' : 'locked', onclick: (e: Event) => {
+    !piano ? null : line('צליל הפסנתר', 'צלילים חדשים נפתחים עם הדרגות', h('div', { class: 'voices' }, VOICES.map(v => h('button', { 'aria-pressed': String(o.voice === v.id), class: rank >= v.rank ? '' : 'locked', onclick: (e: Event) => {
       if (rank < v.rank) { toast(`נפתח בדרגה ${v.rank + 1}`); return; }
       audio.unlock(); put('voice', v.id); (e.currentTarget as HTMLElement).parentElement!.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
       [60, 64, 67, 72].forEach((m, i) => audio.play(m, { when: audio.now() + 0.05 + i * 0.14, dur: 0.9 }));

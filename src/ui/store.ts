@@ -1,11 +1,15 @@
 import { audio } from '../audio/engine';
-import { BADGES } from '../game/challenges';
-import { LESSONS, type Lesson, notesIn, WORLDS } from '../game/curriculum';
+import { badgesFor } from '../game/challenges';
+import { type Lesson, notesIn } from '../game/curriculum';
+import { INSTRUMENTS } from '../game/instruments';
+import { type InstId, VOICE_OF } from '../music/instrument';
 import { type DayRow, dayKey, emptyDay, emptyState, HANDS_ON, merge, needOf, only, rankOf, recordSkill, type State, totals } from '../game/state';
 import { input } from '../input/hub';
 import { parsePitch, pitchName } from '../music/pitch';
 
 const KEY = 'prima-vista.v1';
+/** A copy of the save as it was before guitar and trumpet existed. Written once, never touched again. */
+const BACKUP = `${KEY}.before-instruments`;
 type Sync = 'local' | 'connecting' | 'ok' | 'error';
 
 interface Snap { id: string; exists: boolean; data(): Record<string, unknown> | undefined }
@@ -13,25 +17,55 @@ interface Coll { doc(id: string): { set(d: Record<string, unknown>): Promise<voi
 declare global { interface Window { claude?: { use?(n: string): Promise<unknown> } } }
 
 class Store {
-  s: State;
+  /** Everything that is saved. Its top level is the piano's progress and the shared settings. */
+  root: State;
   sync: Sync = 'local';
   private subs = new Set<() => void>();
   private push: (() => void) | null = null;
   private fresh = true; // nothing remembered here and nothing chosen yet
   constructor() {
     let saved: State | null = null;
-    try { saved = JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { /* storage is off: play without saving */ }
+    try {
+      const raw = localStorage.getItem(KEY);
+      saved = JSON.parse(raw ?? 'null');
+      if (raw && saved && !saved.settings?.instrument && !localStorage.getItem(BACKUP)) localStorage.setItem(BACKUP, raw);
+    } catch { /* storage is off: play without saving */ }
     const blank = emptyState(saved?.device ?? Math.random().toString(36).slice(2, 10));
-    this.s = saved ? { ...merge(blank, saved), settings: { ...blank.settings, ...saved.settings }, lag: saved.lag ?? {} } : blank;
+    this.root = saved ? { ...merge(blank, saved), settings: { ...blank.settings, ...saved.settings }, lag: saved.lag ?? {} } : blank;
     this.fresh = !saved;
     this.apply();
   }
   on(f: () => void) { this.subs.add(f); return () => { this.subs.delete(f); }; }
   apply() {
-    const o = this.s.settings;
-    audio.enabled = o.sound; audio.voice = o.voice; input.midiSound = o.midiSound;
+    const o = this.root.settings;
+    input.setInstrument(this.id);
+    audio.enabled = o.sound; audio.voice = VOICE_OF[this.id] ?? o.voice; audio.shift = input.transpose; input.midiSound = o.midiSound;
   }
-  private keep() { try { localStorage.setItem(KEY, JSON.stringify(this.s)); } catch { /* full or blocked */ } }
+  private keep() { try { localStorage.setItem(KEY, JSON.stringify(this.root)); } catch { /* full or blocked */ } }
+
+  // ---- the instrument being learnt: each has its own lessons, streak, notes and songs
+  get id(): InstId { return this.root.settings.instrument; }
+  get inst() { return INSTRUMENTS[this.id]; }
+  /** Progress on the current instrument. Settings and learnt delays are shared by all of them. */
+  get s(): State {
+    const r = this.root;
+    if (this.id === 'piano') return r;
+    const p = ((r.more ??= {})[this.id] ??= emptyState(r.device));
+    p.device = r.device; p.settings = r.settings; p.lag = r.lag; p.onboarded = r.onboarded;
+    return p;
+  }
+  setInstrument(id: InstId) {
+    if (id === this.id) return;
+    input.stopMic();
+    this.root.settings.instrument = id; this.save();
+  }
+  /** How this instrument is played here. Guitar and trumpet start on the microphone. */
+  get input(): 'touch' | 'midi' | 'mic' { const o = this.root.settings; return this.id === 'piano' ? o.input : o.others[this.id] ?? 'mic'; }
+  setInput(v: 'touch' | 'midi' | 'mic') {
+    const o = this.root.settings;
+    if (this.id === 'piano') o.input = v; else o.others = { ...o.others, [this.id]: v === 'mic' ? 'mic' : 'touch' };
+    this.root.setAt = Date.now(); this.save();
+  }
   save() { this.fresh = false; this.keep(); this.apply(); this.subs.forEach(f => f()); this.push?.(); }
 
   /** Today's counters for this device. */
@@ -43,36 +77,37 @@ class Store {
 
   /** Add badges that have just been earned and return them. */
   claimBadges() {
-    const fresh = BADGES.filter(b => !this.s.badges[b.id] && b.got(this.s));
+    const fresh = badgesFor(this.inst.worlds, this.inst.levels.length).filter(b => !this.s.badges[b.id] && b.got(this.s));
     for (const b of fresh) this.s.badges[b.id] = Date.now();
     return fresh;
   }
 
   // ---- what is open
   unlocked(l: Lesson): boolean {
-    const i = LESSONS.indexOf(l);
-    return i === 0 || !!this.s.lessons[l.id] || !!this.s.lessons[LESSONS[i - 1]!.id] || (l.index === 0 && !!this.s.open[l.world]);
+    const all = this.inst.lessons, i = all.indexOf(l);
+    return i === 0 || !!this.s.lessons[l.id] || !!this.s.lessons[all[i - 1]!.id] || (l.index === 0 && !!this.s.open[l.world]);
   }
   /** The lesson to play next: the first unfinished one after the furthest finished or opened point. */
   next(): Lesson | undefined {
+    const all = this.inst.lessons, done = this.s.lessons;
     let from = 0;
-    LESSONS.forEach((l, i) => { if (this.s.lessons[l.id]) from = Math.max(from, i + 1); });
-    WORLDS.forEach(w => { if (this.s.open[w.n - 1]) from = Math.max(from, LESSONS.indexOf(w.lessons[0]!)); });
-    return LESSONS.slice(from).find(l => !this.s.lessons[l.id]) ?? LESSONS.find(l => !this.s.lessons[l.id]);
+    all.forEach((l, i) => { if (done[l.id] && !done[l.id]!.early) from = Math.max(from, i + 1); });
+    this.inst.worlds.forEach(w => { if (this.s.open[w.n - 1]) from = Math.max(from, all.indexOf(w.lessons[0]!)); });
+    return all.slice(from).find(l => !done[l.id]) ?? all.find(l => !done[l.id]);
   }
   /** Every note met so far. */
   known(): string[] {
-    const seen = notesIn(LESSONS.filter(l => this.s.lessons[l.id]));
-    return seen.length ? seen : ['G:C4', 'G:D4', 'G:E4'];
+    const seen = notesIn(this.inst.lessons.filter(l => this.s.lessons[l.id]));
+    return seen.length ? seen : this.inst.firstNotes;
   }
 
   // ---- moving progress by hand
-  exportCode() { const { settings: _s, lag: _l, ...rest } = this.s; return btoa(unescape(encodeURIComponent(JSON.stringify(rest)))); }
+  exportCode() { const { settings: _s, lag: _l, ...rest } = this.root; return btoa(unescape(encodeURIComponent(JSON.stringify(rest)))); }
   importCode(code: string): boolean {
     try {
       const o = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
       if (o?.v !== 1 || typeof o.lessons !== 'object' || typeof o.days !== 'object') return false;
-      this.s = merge(this.s, o); this.save();
+      this.root = merge(this.root, o); this.save();
       return true;
     } catch { return false; }
   }
@@ -92,7 +127,7 @@ class Store {
     const write = async () => {
       if (!ready) { dirty = true; return; }
       if (busy) { dirty = true; return; }
-      const { lag: _l, ...state } = this.s, body = JSON.stringify(state);
+      const { lag: _l, ...state } = this.root, body = JSON.stringify(state);
       if (body === last) return;
       busy = true;
       try { await col.doc(mine).set({ state: JSON.parse(body), kind }); last = body; this.sync = 'ok'; }
@@ -107,7 +142,7 @@ class Store {
     await new Promise<void>(done => {
     const late = setTimeout(() => { if (!ready) { this.sync = 'error'; this.subs.forEach(f => f()); done(); } }, 10000);
     col.onSnapshot(snap => {
-      let merged = this.s; const was = this.sync;
+      let merged = this.root; const was = this.sync;
       for (const d of snap.docs) { const st = d.data()?.state as Partial<State> | undefined; if (st) merged = merge(merged, st); }
       // a browser that forgot everything is set up again the way this person last used this kind of device
       if (this.fresh && !snap.metadata.fromCache) {
@@ -115,11 +150,11 @@ class Store {
         if (same?.state?.settings) merged = { ...merged, settings: { ...merged.settings, ...only(same.state.settings, HANDS_ON) } };
         this.fresh = false;
       }
-      const changed = JSON.stringify(merged) !== JSON.stringify(this.s);
-      if (changed) { this.s = merged; this.keep(); this.apply(); }
+      const changed = JSON.stringify(merged) !== JSON.stringify(this.root);
+      if (changed) { this.root = merged; this.keep(); this.apply(); }
       if (!snap.metadata.fromCache) {
         clearTimeout(late); this.sync = 'ok';
-        if (!ready) { ready = true; if (dirty || this.s.onboarded) { dirty = false; this.push!(); } }
+        if (!ready) { ready = true; if (dirty || this.root.onboarded) { dirty = false; this.push!(); } }
       }
       // our own saves echo back here: redraw only when something really changed
       if (changed || was !== this.sync) this.subs.forEach(f => f());

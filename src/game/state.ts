@@ -1,9 +1,12 @@
 import type { VoiceName } from '../audio/voices';
 import type { NameMode } from '../music/pitch';
+import type { InstId } from '../music/instrument';
 
 export interface Settings {
   names: NameMode; input: 'touch' | 'midi' | 'mic'; goal: number; sound: boolean; voice: VoiceName;
   midiSound: boolean; labels: 'auto' | 'always' | 'never'; octaveFree: boolean; headphones: boolean; speed: number;
+  instrument: InstId;
+  others: Partial<Record<InstId, 'touch' | 'mic'>>;      // how the non-piano instruments are played (`input` is the piano's)
 }
 export interface DayRow { xp: number; notes: number; secs: number; lessons: number; combo: number; rush: number; daily: number; pieces: number; perfect: number }
 export interface Skill { n: number; ok: number; ms: number; lvl: number; due: number; at: number }
@@ -13,7 +16,8 @@ export interface State {
   v: 1; device: string; onboarded: boolean; settings: Settings;
   setAt: number;                                         // when the settings were last changed
   resume?: Resume;
-  lessons: Record<string, { stars: number; best: number; n: number; at: number }>;
+  /** `early` marks a lesson played while still locked: its stars count, but it does not move the path forward. */
+  lessons: Record<string, { stars: number; best: number; n: number; at: number; early?: boolean }>;
   open: Record<string, number>;                          // worlds unlocked early by a jump exam
   days: Record<string, Record<string, DayRow>>;          // date -> device -> counters
   skills: Record<string, Skill>;
@@ -25,12 +29,14 @@ export interface State {
   dailies: Record<string, { score: number; at: number }>;
   songs: Record<string, { best: number; at: number }>;
   lag: Record<string, number>;                           // learnt input delay per source, this device only
+  /** Guitar and trumpet progress. The top level is the piano's, so old saves stay valid. */
+  more?: Partial<Record<InstId, State>>;
 }
 
 export const emptyDay = (): DayRow => ({ xp: 0, notes: 0, secs: 0, lessons: 0, combo: 0, rush: 0, daily: 0, pieces: 0, perfect: 0 });
 export const emptyState = (device: string): State => ({
   v: 1, device, onboarded: false, setAt: 0,
-  settings: { names: 'do', input: 'touch', goal: 60, sound: true, voice: 'piano', midiSound: false, labels: 'auto', octaveFree: false, headphones: false, speed: 1 },
+  settings: { names: 'do', input: 'touch', goal: 60, sound: true, voice: 'piano', midiSound: false, labels: 'auto', octaveFree: false, headphones: false, speed: 1, instrument: 'piano', others: {} },
   lessons: {}, open: {}, days: {}, skills: {}, freezes: { earned: { gift: 1 }, used: {} }, chests: {}, badges: {},
   rush: { best: 0, at: 0 }, reading: { rating: 1, at: 0, hist: [] }, dailies: {}, songs: {}, lag: {},
 });
@@ -46,7 +52,7 @@ function join<T>(a: Record<string, T> = {}, b: Record<string, T> = {}, f: (x: T,
   return out;
 }
 /** Settings that belong to the person, and settings that belong to the device in front of them. */
-export const TASTE = ['names', 'goal', 'sound', 'voice', 'labels', 'speed'] as const, HANDS_ON = ['input', 'midiSound', 'octaveFree', 'headphones'] as const;
+export const TASTE = ['names', 'goal', 'sound', 'voice', 'labels', 'speed'] as const, HANDS_ON = ['input', 'midiSound', 'octaveFree', 'headphones', 'instrument', 'others'] as const;
 export const only = (s: Partial<Settings>, keys: readonly (keyof Settings)[]) => Object.fromEntries(keys.filter(k => s[k] !== undefined).map(k => [k, s[k]])) as Partial<Settings>;
 const oldest = (x: number, y: number) => Math.min(x, y);
 
@@ -57,13 +63,16 @@ const oldest = (x: number, y: number) => Math.min(x, y);
  */
 export function merge(a: State, b: Partial<State>): State {
   const rows = (x: DayRow, y: DayRow): DayRow => Object.fromEntries(keysOf(x, y).map(k => [k, Math.max((x as never)[k] ?? 0, (y as never)[k] ?? 0)])) as unknown as DayRow;
+  const more: State['more'] = {};
+  for (const k of keysOf(a.more ?? {}, b.more ?? {}) as InstId[]) more[k] = merge(a.more?.[k] ?? emptyState(a.device), b.more?.[k] ?? {});
   return {
     ...a,
+    ...(Object.keys(more).length ? { more } : {}),
     onboarded: a.onboarded || !!b.onboarded,
     settings: b.settings && (b.setAt ?? 0) > a.setAt ? { ...a.settings, ...only(b.settings, TASTE) } : a.settings,
     setAt: Math.max(a.setAt, b.setAt ?? 0),
     ...((b.resume?.at ?? 0) > (a.resume?.at ?? 0) ? { resume: b.resume } : {}),
-    lessons: join(a.lessons, b.lessons, (x, y) => ({ stars: Math.max(x.stars, y.stars), best: Math.max(x.best, y.best), n: Math.max(x.n, y.n), at: Math.max(x.at, y.at) })),
+    lessons: join(a.lessons, b.lessons, (x, y) => ({ stars: Math.max(x.stars, y.stars), best: Math.max(x.best, y.best), n: Math.max(x.n, y.n), at: Math.max(x.at, y.at), ...(x.early && y.early ? { early: true } : {}) })),
     open: join(a.open, b.open, oldest),
     days: join(a.days, b.days, (x, y) => join(x, y, rows)),
     skills: join(a.skills, b.skills, (x, y) => (y.at > x.at || (y.at === x.at && y.n > x.n) ? y : x)),

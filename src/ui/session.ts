@@ -1,10 +1,10 @@
 import { audio, buzz } from '../audio/engine';
-import { letterName } from '../music/pitch';
+import { letterName, type Pitch } from '../music/pitch';
 import { answerOf } from './answerKeys';
 import { input } from '../input/hub';
 import { defer, fill, h, replay } from './dom';
 import { icon } from './icons';
-import { Keyboard } from './keyboard';
+import { type Board, makeBoard } from './boards';
 import { store } from './store';
 
 export interface Tally { hits: number; total: number; notes: number; maxCombo: number; ms: number[]; xp: number }
@@ -19,7 +19,7 @@ export class Session {
   combo = 0;
   /** Finger positions get names on the keys only while they are new. */
   labels: 'all' | 'c' | 'none' = 'c';
-  keyboard: Keyboard | null = null;
+  keyboard: Board | null = null;
   private ctl = new AbortController();
   private barEl = h('i'); private comboEl = h('div', { class: 'combo', 'aria-hidden': 'true' });
   private last = performance.now(); private secs = 0;
@@ -41,7 +41,7 @@ export class Session {
     this.offs.push(() => clearInterval(tick), () => document.removeEventListener('visibilitychange', hide));
   }
   get signal() { return this.ctl.signal; }
-  get micOn() { return store.s.settings.input === 'mic' && input.mic === 'on'; }
+  get micOn() { return store.input === 'mic' && input.mic === 'on'; }
   progress(f: number) { this.barEl.style.width = `${Math.round(Math.min(1, f) * 100)}%`; }
 
   quit() { this.ctl.abort(); this.onQuit(); }
@@ -62,12 +62,12 @@ export class Session {
   clear() { this.keyboard?.destroy(); this.keyboard = null; fill(this.stage); fill(this.prompt); fill(this.foot); this.foot.className = 'foot'; audio.silent = false; input.expect([], false); }
   say(...x: (Node | string)[]) { fill(this.prompt, ...x); }
 
-  /** Mount piano keys that cover these ranges. */
-  keys(ranges: [number, number][]) {
+  /** Mount the keys, fretboard or valves that cover these ranges. */
+  keys(ranges: [number, number][], notes: Pitch[] = []) {
     this.keyboard?.destroy();
     const o = store.s.settings, labels = o.labels === 'always' ? 'all' : o.labels === 'never' ? 'none' : this.labels;
-    const live = (o.input === 'midi' && input.midi === 'on') || this.micOn;
-    this.keyboard = new Keyboard({ ranges, labels, names: o.names, slim: live });
+    const live = (store.input === 'midi' && input.midi === 'on') || this.micOn;
+    this.keyboard = makeBoard(store.id, { ranges, labels, names: o.names, slim: live, guide: labels === 'all', notes });
     this.foot.append(this.keyboard.el);
     const all: number[] = [];
     for (const [a, b] of ranges) for (let m = a - 2; m <= b + 2; m++) all.push(m);
@@ -109,7 +109,7 @@ export class Session {
     const d = defer<string>(this.signal);
     const bs = options.map((x, i) => h('button', { class: 'choice', onclick: () => done(x) }, x, h('kbd', {}, String(i + 1))));
     // with a keyboard plugged in, each button says which key presses it
-    const midi = store.s.settings.input === 'midi' && input.midi === 'on';
+    const midi = store.input === 'midi' && input.midi === 'on';
     if (midi && !o.pcs) bs.forEach((b, i) => { const k = b.querySelector('kbd')!; k.textContent = letterName(i, store.s.settings.names); k.classList.add('midi'); });
     const key = (e: KeyboardEvent) => { const i = Number(e.key) - 1; if (options[i] !== undefined) done(options[i]!); };
     const off = input.on(p => { const i = p.src === 'midi' ? answerOf(p.midi, options.length, o.pcs) : -1; if (i >= 0) done(options[i]!); });

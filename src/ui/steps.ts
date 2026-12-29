@@ -9,13 +9,20 @@ import { beatTicks, type Ev, isCompound, measureTicks, type Onset, onsetsOf, par
 import { songScore } from '../music/songs';
 import { defer, fill, h, sleep } from './dom';
 import { icon } from './icons';
+import { type Board, makeBoard } from './boards';
+import { valvesOf, valveText } from '../music/instrument';
 import { Keyboard } from './keyboard';
 import type { Session } from './session';
 import { Sheet } from './sheet';
 import { say, store } from './store';
 
 const names = () => store.s.settings.names;
+/** A convenience for short piano keyboards. On the other instruments the octave is part of the note. */
+const anyOctave = () => store.id === 'piano' && store.s.settings.octaveFree;
+/** Guitar and trumpet play one line: they get the tune alone, moved to where it lies well. */
+export const songFor = (id: string, oct?: number) => songScore(id, { mono: store.id !== 'piano', oct });
 const rnd = Math.random;
+const written = (s: Score) => onsetsOf(s).flatMap(o => o.notes.map(n => n.pitch));
 const seed = () => Math.floor(rnd() * 1e9);
 const chordOf = (s: string) => s.split('+').map(parsePitch);
 const skillKey = (n: TNote) => `${n.clef}:${pitchId(n.pitch)}`;
@@ -58,10 +65,10 @@ function figure(f: Fig, host: HTMLElement): { play: () => void; stop: () => void
   const sheet = new Sheet(score, { big: true, fit: true, noTime: plain, labels: f.k === 'notes' && f.labels ? names() : undefined });
   sheet.el.classList.add('fig');
   host.append(sheet.el);
-  let kb: Keyboard | null = null;
+  let kb: Board | null = null;
   if (f.k === 'notes' && f.keyboard) {
     const items = rowFromPools(f.r, f.l), ps = items.flatMap(i => [...(i.r ?? []), ...(i.l ?? [])]);
-    kb = new Keyboard({ ranges: poolRanges(items), labels: 'none', names: names() });
+    kb = makeBoard(store.id, { ranges: poolRanges(items), labels: 'none', names: names(), figure: true, notes: ps });
     kb.mark(ps.map(midiOf), m => pitchName(ps.find(p => midiOf(p) === m)!, names()));
     host.append(h('div', { class: 'fig-keys' }, kb.el));
   }
@@ -78,11 +85,11 @@ function figure(f: Fig, host: HTMLElement): { play: () => void; stop: () => void
 
 /** Walk through moments one by one; the music waits. */
 async function waitRun(s: Session, sheet: Sheet, onsets: Onset[], o: { blind?: boolean; onStep?: (i: number) => void } = {}) {
-  const m = new WaitMatcher(onsets, store.s.settings.octaveFree), d = defer<void>(s.signal);
+  const m = new WaitMatcher(onsets, anyOctave()), d = defer<void>(s.signal);
   let since = performance.now(), slips = 0;
   const poly = onsets.some(x => x.notes.length > 1) || sheet.score.staves === 'both';
   const listen = () => { const c = m.current; if (c) input.expect(m.remaining().map(n => n.midi), poly); };
-  const place = () => { if (!o.blind) sheet.cursor(m.current ?? null); listen(); };
+  const place = () => { if (!o.blind) { sheet.cursor(m.current ?? null); s.keyboard?.target?.(m.remaining().map(n => n.midi)); } listen(); };
   const off = input.on((p: Press) => {
     const cur = m.current;
     if (!cur) return;
@@ -138,13 +145,13 @@ async function tempoOnce(s: Session, sheet: Sheet, bpm: number, o: TempoOpts): P
       else if (perBar === 4 && b % 2) audio.drum(at, 'rim');
     }
     if (hands !== 'both') for (const on of onsetsOf(score, hands === 'r' ? 'l' : 'r')) for (const n of on.notes) audio.play(n.midi, { when: start + on.tick * spt, dur: n.dur * spt * 0.95, vel: 0.36 });
-    if (score.staves !== 'both' && score.chords) score.chords.forEach((c, i) => c.forEach(m => audio.play(m - (score.staves === 'l' ? -12 : 0), { when: start + i * len * spt, dur: len * spt * 0.92, vel: 0.17, voice: 'epiano' })));
+    if (score.staves !== 'both' && score.chords) score.chords.forEach((c, i) => c.forEach(m => audio.play(m - (score.staves === 'l' ? -12 : 0) + (input.transpose % 12), { when: start + i * len * spt, dur: len * spt * 0.92, vel: 0.17, voice: 'epiano' })));
   }
-  const judge = new TempoJudge(mine, t => start + t * spt, windowFor(beat * spt), { octaveFree: store.s.settings.octaveFree, anyKey: o.anyKey });
-  const src = store.s.settings.input, lag = store.s.lag[src] ?? (src === 'mic' ? 0.04 : 0), poly = score.staves === 'both' || mine.some(x => x.notes.length > 1);
+  const judge = new TempoJudge(mine, t => start + t * spt, windowFor(beat * spt), { octaveFree: anyOctave(), anyKey: o.anyKey });
+  const via = store.input, src = store.id === 'piano' ? via : `${store.id}:${via}`, lag = store.s.lag[src] ?? (via === 'mic' ? 0.04 : 0), poly = score.staves === 'both' || mine.some(x => x.notes.length > 1);
   const count = h('div', { class: 'count' }); s.stage.append(count);
   const d = defer<void>(s.signal);
-  let raf = 0, timer = 0, shown = -1, bar = -1;
+  let raf = 0, timer = 0, shown = -1, bar = -1, aimed = -1;
   const off = input.on(p => {
     const t = p.t === undefined || !real ? clock() : p.t;
     if (t < start - judge.window) return;
@@ -159,6 +166,8 @@ async function tempoOnce(s: Session, sheet: Sheet, bpm: number, o: TempoOpts): P
     s.beat(now >= t0 ? (((now - t0) / (beat * spt)) % 1) : 1, now >= t0 ? mod(Math.floor((now - t0) / (beat * spt)), perBar) : 0);
     for (const n of judge.sweep(now - lag)) { sheet.mark(n.id, 'miss'); if (!o.anyKey) store.skill(skillKey(n), false, 4000); s.combo = 0; s.hitTempo(false, undefined, true); }
     if (o.hide && now >= start) { const m = Math.floor(tick / len); if (m !== bar && m < score.m.length) { bar = m; sheet.hide(m); } }
+    const next = mine.find(x => start + x.tick * spt + judge.window > now);
+    if (next && next.tick !== aimed && !o.anyKey) { aimed = next.tick; s.keyboard?.target?.(next.notes.map(n => n.midi)); }
     if (input.tracker) { const w = judge.window; input.expect(o.anyKey ? [] : mine.filter(x => Math.abs(start + x.tick * spt - now) < w * 1.3).flatMap(x => x.notes.map(n => n.midi)), poly); }
     o.onProgress?.(Math.max(0, Math.min(1, (now - start) / (end - start))));
     if (now > end + judge.window * 0.6) { d.ok(); return; }
@@ -187,7 +196,7 @@ export async function tempoRun(s: Session, score: Score, o: TempoOpts & { single
   fill(s.stage, sheet.el);
   const intro = () => s.say(o.title ?? score.title ?? '', h('span', { class: 'soft' }, ` ${score.time[0]}/${score.time[1]}${score.staves === 'x' ? '' : ` · ${keyName(score.fifths, !!score.minor, names())}`}`));
   if (o.anyKey) pad(s);
-  else { const r = rangeOf(score); s.keys([...(o.hands !== 'r' && r.l ? [r.l] : []), ...(o.hands !== 'l' && r.r ? [r.r] : [])]); }
+  else { const r = rangeOf(score); s.keys([...(o.hands !== 'r' && r.l ? [r.l] : []), ...(o.hands !== 'l' && r.r ? [r.r] : [])], written(score)); }
   for (;;) {
     intro();
     const out = h('output', {}, String(bpm)), step = (by: number) => { bpm = Math.max(30, Math.min(160, bpm + by)); out.textContent = String(bpm); };
@@ -218,7 +227,7 @@ export async function tempoRun(s: Session, score: Score, o: TempoOpts & { single
 }
 /** Big pad for tapping rhythm; the space bar works too. */
 function pad(s: Session) {
-  const b = h('button', { class: 'pad', onpointerdown: (e: Event) => { e.preventDefault(); b.classList.add('down'); input.press(72, 'touch'); setTimeout(() => { b.classList.remove('down'); input.release(72); }, 110); } }, 'הקישו כאן', h('small', {}, 'או רווח, או כל קליד'));
+  const b = h('button', { class: 'pad', onpointerdown: (e: Event) => { e.preventDefault(); b.classList.add('down'); input.press(72, 'touch'); setTimeout(() => { b.classList.remove('down'); input.release(72); }, 110); } }, 'הקישו כאן', h('small', {}, store.id === 'piano' ? 'או רווח, או כל קליד' : 'או רווח, או נגנו כל צליל'));
   const key = (e: KeyboardEvent) => { if (e.repeat || e.key === 'Enter' || e.key === 'Escape' || e.metaKey || e.ctrlKey) return; e.preventDefault(); b.classList.add('down'); input.press(72, 'keys'); setTimeout(() => { b.classList.remove('down'); input.release(72); }, 110); };
   addEventListener('keydown', key);
   s.signal.addEventListener('abort', () => removeEventListener('keydown', key), { once: true });
@@ -243,14 +252,15 @@ async function card(s: Session, st: Of<'card'>) {
 }
 
 async function find(s: Session, st: Of<'find'>, up: Run) {
-  const pool = pitches(st.pool), kb = s.keys([[Math.min(...pool.map(midiOf)), Math.max(71, ...pool.map(midiOf))]]);
+  const pool = pitches(st.pool), piano = store.id === 'piano', kb = s.keys([[Math.min(...pool.map(midiOf)), Math.max(piano ? 71 : 0, ...pool.map(midiOf))]], pool);
   audio.silent = s.micOn && !store.s.settings.headphones;
   let prev = -1;
   for (let i = 0; i < st.n; i++) {
     const p = pick(rnd, pool.filter(x => pool.length < 2 || midiOf(x) !== prev)), octave = pool.filter(x => letterOf(x) === letterOf(p)).length > 1;
     prev = midiOf(p);
     fill(s.stage, h('div', { class: 'huge' }, pitchName(p, names())));
-    s.say(octave ? (midiOf(p) === Math.max(...pool.map(midiOf)) ? 'את הגבוה, הימני' : 'את הנמוך, השמאלי') : 'איפה הוא במקלדת?');
+    const high = midiOf(p) === Math.max(...pool.map(midiOf));
+    s.say(octave ? (high ? (piano ? 'את הגבוה, הימני' : 'את הגבוה') : piano ? 'את הנמוך, השמאלי' : 'את הנמוך') : piano ? 'איפה הוא במקלדת?' : 'נגנו אותו. איפה הוא על הצוואר?');
     input.expect([midiOf(p)], false);
     const d = defer<void>(s.signal); let slips = 0; const t = performance.now();
     const off = input.on(x => {
@@ -285,10 +295,29 @@ async function name(s: Session, st: Of<'name'>, up: Run) {
   }
 }
 
+/** A note on the staff: which valves? The first half of playing it, without needing to make a sound. */
+async function finger(s: Session, st: Of<'finger'>, up: Run) {
+  const pool = pitches(st.pool); let prev: Pitch | null = null;
+  for (let i = 0; i < st.n; i++) {
+    const p: Pitch = weighted(rnd, pool, x => (x === prev && pool.length > 1 ? 0.05 : store.need(`G:${pitchId(x)}`))); prev = p;
+    const sheet = new Sheet(row([{ r: [p] }]), { big: true, fit: true, noTime: true, sp: 17 });
+    fill(s.stage, sheet.el); s.say('אילו שסתומים לוחצים?');
+    const right = valveText(valvesOf(midiOf(p))!), all = [...new Set([right, ...pool.map(x => valveText(valvesOf(midiOf(x))!))])];
+    for (const x of shuffle(rnd, ['פתוח', '1', '2', '1+2', '2+3', '1+3'])) { if (all.length >= 4) break; if (!all.includes(x)) all.push(x); }
+    const t = performance.now(), a = await s.choose(shuffle(rnd, [right, ...shuffle(rnd, all.filter(x => x !== right)).slice(0, 3)]), { right });
+    s.hit(a === right, { ms: performance.now() - t });
+    audio.play(midiOf(p), { dur: 0.9 });
+    s.say(`${pitchName(p, names())}: ${right}`);
+    up((i + 1) / st.n);
+    await sleep(a === right ? 600 : 1600, s.signal);
+    sheet.destroy();
+  }
+}
+
 /** Endless-feeling rows of notes; whatever is weakest comes up most. */
 async function read(s: Session, st: Of<'read'>, up: Run) {
   const items = rowFromPools(st.r, st.l), both = !!(st.r && st.l), per = st.row ?? (innerWidth < 480 ? (both ? 4 : 5) : 6);
-  s.keys(poolRanges(items));
+  s.keys(poolRanges(items), items.flatMap(i => [...(i.r ?? []), ...(i.l ?? [])]));
   let done = 0, prev: (typeof items)[number] | null = null;
   const need = (x: (typeof items)[number]) => Math.max(...[...(x.r ?? []).map(p => store.need(`G:${pitchId(p)}`)), ...(x.l ?? []).map(p => store.need(`F:${pitchId(p)}`))]);
   while (done < st.n) {
@@ -353,7 +382,7 @@ async function keysig(s: Session, st: Of<'keysig'>, up: Run) {
 async function flash(s: Session, st: Of<'flash'>, up: Run) {
   for (let i = 0; i < st.n; i++) {
     const g = generate({ ...st.gen, bars: 4 }, seed()), one: Score = { ...g, m: [g.m[i % 3]!] }, sheet = new Sheet(one, { big: true, fit: true });
-    const r = rangeOf({ ...g }); s.keys([...(r.l ? [r.l] : []), ...(r.r ? [r.r] : [])]);
+    const r = rangeOf({ ...g }); s.keys([...(r.l ? [r.l] : []), ...(r.r ? [r.r] : [])], written(one));
     fill(s.stage, sheet.el);
     const fuse = h('i', { class: 'fuse', style: { 'animation-duration': `${st.ms}ms` } });
     s.say('הסתכלו טוב', fuse);
@@ -373,6 +402,7 @@ export async function runStep(s: Session, st: Step, up: Run): Promise<void> {
   switch (st.t) {
     case 'card': return card(s, st);
     case 'find': return find(s, st, up);
+    case 'finger': return finger(s, st, up);
     case 'name': return name(s, st, up);
     case 'read': return read(s, st, up);
     case 'move': return move(s, st, up);
@@ -388,12 +418,12 @@ export async function runStep(s: Session, st: Step, up: Run): Promise<void> {
       return;
     }
     case 'play': case 'song': {
-      const score = st.t === 'song' ? songScore(st.id) : generate(st.gen, seed());
+      const score = st.t === 'song' ? songFor(st.id, st.oct) : generate(st.gen, seed());
       if (st.t === 'play' && st.bpm) score.bpm = st.bpm;
       if (st.mode === 'tempo') { await tempoRun(s, score, { bpm: score.bpm * (st.t === 'song' ? st.speed ?? 1 : 1), hands: st.t === 'song' ? st.hands : undefined, hide: st.t === 'play' ? st.hide : false, title: st.t === 'song' && st.hands ? `${score.title}, ${st.hands === 'r' ? 'רק יד ימין. שמאל עליי' : 'רק יד שמאל. ימין עליי'}` : undefined, onProgress: up }); return; }
       const sheet = new Sheet(score), r = rangeOf(score), on = onsetsOf(score);
       fill(s.stage, sheet.el); s.say(score.title ?? '', h('span', { class: 'soft' }, ' בלי לחץ, אני מחכה לכם'));
-      s.keys([...(r.l ? [r.l] : []), ...(r.r ? [r.r] : [])]);
+      s.keys([...(r.l ? [r.l] : []), ...(r.r ? [r.r] : [])], written(score));
       await waitRun(s, sheet, on, { onStep: i => up(i / on.length) });
       await sleep(500, s.signal); sheet.destroy();
     }
@@ -405,7 +435,7 @@ export async function waitSong(s: Session, score: Score, hands: 'r' | 'l' | 'bot
   s.clear();
   const sheet = new Sheet(score), r = rangeOf(score), on = onsetsOf(score, hands);
   fill(s.stage, sheet.el); s.say(score.title ?? '', h('span', { class: 'soft' }, ' בלי לחץ, אני מחכה לכם'));
-  s.keys([...(hands !== 'r' && r.l ? [r.l] : []), ...(hands !== 'l' && r.r ? [r.r] : [])]);
+  s.keys([...(hands !== 'r' && r.l ? [r.l] : []), ...(hands !== 'l' && r.r ? [r.r] : [])], written(score));
   await waitRun(s, sheet, on, { onStep: i => s.progress(i / on.length) });
   await sleep(500, s.signal); sheet.destroy();
 }
@@ -415,7 +445,7 @@ export async function sprint(s: Session, known: string[], clock: HTMLElement): P
   s.clear();
   const pool = (c: string) => known.filter(k => k.startsWith(c)).map(k => k.slice(2)).join(' ') || undefined;
   const items = rowFromPools(pool('G'), pool('F')), both = items.some(i => i.r) && items.some(i => i.l), per = innerWidth < 480 ? (both ? 4 : 5) : 7;
-  s.keys(poolRanges(items));
+  s.keys(poolRanges(items), items.flatMap(i => [...(i.r ?? []), ...(i.l ?? [])]));
   s.say('עשרה ברצף שווים עוד שתי שניות');
   const over = h('div', { class: 'over' }); s.stage.append(over);
   await s.go('לצאת לדרך', over); over.remove();

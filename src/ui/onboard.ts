@@ -1,5 +1,4 @@
 import { audio } from '../audio/engine';
-import { LESSONS } from '../game/curriculum';
 import { parseLine } from '../music/score';
 import { fill, h } from './dom';
 import { layer, playLesson } from './play';
@@ -26,7 +25,7 @@ export function onboard() {
       h('h3', {}, 'איך קוראים לתווים אצלכם?'), seg('שמות התווים', o.names, [['do', 'דו רה מי'], ['abc', 'C D E']], v => put('names', v)),
       h('h3', {}, 'כמה ביום?'), seg('יעד יומי', o.goal, [[30, '5 דקות'], [60, '10 דקות'], [100, '15 דקות'], [160, '25 דקות']], v => put('goal', v)),
       h('p', { class: 'soft' }, 'קצת כל יום עובד יותר טוב מהרבה פעם בשבוע.'),
-      h('button', { class: 'go', onclick: () => { off(); store.s.onboarded = true; store.save(); void playLesson(store.next() ?? LESSONS[0]!); } }, 'לשיעור הראשון'));
+      h('button', { class: 'go', onclick: () => { off(); store.root.onboarded = true; store.save(); void playLesson(store.next() ?? store.inst.lessons[0]!); } }, 'לשיעור הראשון'));
   };
   const next = (f: () => void) => { off(); off = () => {}; f(); (body.querySelector('.go') as HTMLElement | null)?.focus({ preventScroll: true }); };
   hero();

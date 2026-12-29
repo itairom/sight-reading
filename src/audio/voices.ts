@@ -1,5 +1,5 @@
 /** Offline synthesis of single notes. Pure math, so the tests can use the same sound the app plays. */
-export type VoiceName = 'piano' | 'epiano' | 'musicbox' | 'organ' | 'harpsi';
+export type VoiceName = 'piano' | 'epiano' | 'musicbox' | 'organ' | 'harpsi' | 'guitar' | 'trumpet';
 
 export const freqOf = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
@@ -19,6 +19,10 @@ function partials(voice: VoiceName, midi: number, sr: number): Partial[] {
       add(f, a, 3.2 * damp, 0.55 * damp + (midi - 40) * 0.008, 0.62);
       add(f * 1.0007, a * 0.55, 3 * damp, 0.5 * damp + (midi - 40) * 0.008, 0.55); // second string, slightly off
     }
+  } else if (voice === 'guitar') {
+    for (let n = 1; n <= 18; n++) add(n * f0 * Math.sqrt(1 + 0.00006 * n * n), (Math.abs(Math.sin((n * Math.PI) / 4.6)) + 0.05) / n ** 1.1, 2 + n * 0.7, 0.8 + n * 0.25, 0.55);
+  } else if (voice === 'trumpet') { // held by breath, with its brightness gathered around 1.2 kHz
+    for (let n = 1; n <= 16; n++) add(n * f0, Math.exp(-(Math.log2((n * f0) / 1200) ** 2) / 1.6) / n ** 0.3, 0.15, 0.15, 0.5);
   } else if (voice === 'epiano') {
     add(f0, 1, 1.4, 0.9, 0.4); add(f0 * 2, 0.22, 3, 1.4, 0.5); add(f0 * 3, 0.07, 5, 2, 0.6);
     add(f0 * 14.05, 0.1, 22, 14, 0.9); add(f0 * 1.003, 0.4, 1.4, 0.9, 0.4);
@@ -32,7 +36,7 @@ function partials(voice: VoiceName, midi: number, sr: number): Partial[] {
   return out;
 }
 
-export function renderNote(voice: VoiceName, midi: number, sr: number, seconds = voice === 'organ' ? 2.5 : 3.2): Float32Array {
+export function renderNote(voice: VoiceName, midi: number, sr: number, seconds = voice === 'organ' || voice === 'trumpet' ? 2.5 : 3.2): Float32Array {
   const n = Math.floor(sr * seconds), out = new Float32Array(n);
   let seed = midi * 7919 + 1;
   for (const p of partials(voice, midi, sr)) {
@@ -60,7 +64,7 @@ export function renderNote(voice: VoiceName, midi: number, sr: number, seconds =
   }
   let peak = 0;
   for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(out[i]!));
-  const g = 0.8 / (peak || 1), att = Math.max(1, Math.floor(sr * (voice === 'organ' ? 0.012 : 0.0025))), rel = Math.floor(sr * 0.25);
+  const g = 0.8 / (peak || 1), att = Math.max(1, Math.floor(sr * (voice === 'trumpet' ? 0.03 : voice === 'organ' ? 0.012 : 0.0025))), rel = Math.floor(sr * 0.25);
   for (let i = 0; i < n; i++) out[i]! *= g * Math.min(1, i / att) * Math.min(1, (n - i) / rel);
   return out;
 }

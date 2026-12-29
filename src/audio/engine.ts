@@ -13,6 +13,8 @@ class AudioEngine {
   private live = new Set<AudioScheduledSourceNode>();
   voice: VoiceName = 'piano';
   enabled = true;
+  /** Semitones from written to sounding pitch for the instrument being learnt. */
+  shift = 0;
   /** True while the microphone is judging: the speaker must not feed it. */
   silent = false;
 
@@ -59,7 +61,7 @@ class AudioEngine {
   /** Prepare notes ahead of time in small slices so the first key press is instant. */
   warm(midis: number[]) {
     if (!this.ctx) return;
-    for (const m of midis) { const k = `${this.voice}:${this.base(m)}`; if (!this.bufs.has(k) && !this.queue.includes(k)) this.queue.push(k); }
+    for (const written of midis) { const m = written + this.shift, k = `${this.voice}:${this.base(m)}`; if (!this.bufs.has(k) && !this.queue.includes(k)) this.queue.push(k); }
     if (this.warming) return;
     this.warming = true;
     const step = () => {
@@ -74,6 +76,8 @@ class AudioEngine {
 
   play(midi: number, o: { vel?: number; when?: number; dur?: number; voice?: VoiceName; force?: boolean } = {}): Playing | null {
     if (!this.enabled || (this.silent && !o.force) || !this.ctx) return null;
+    // a caller that names its own voice is making a sound effect or a backing part: already at pitch
+    if (!o.voice) midi += this.shift;
     const c = this.ctx, voice = o.voice ?? this.voice, base = this.base(midi), when = Math.max(o.when ?? 0, c.currentTime);
     const src = c.createBufferSource(); src.buffer = this.buffer(voice, base);
     src.playbackRate.value = 2 ** ((midi - base) / 12);
@@ -136,7 +140,7 @@ class AudioEngine {
     else if (kind === 'star') this.tone(784 * 2 ** ((n * 4) / 12), t, 0.35, 0.16, 'triangle');
     else if (kind === 'win') [[60, 0], [64, 0.1], [67, 0.2], [72, 0.3], [76, 0.42], [79, 0.42], [84, 0.42]].forEach(([m, d]) => this.play(m!, { when: t + d!, dur: 0.9, vel: 0.55, voice: 'piano' }));
     else if (kind === 'chest') [72, 76, 79, 84, 88, 91].forEach((m, i) => this.play(m, { when: t + i * 0.07, dur: 0.8, vel: 0.45, voice: 'musicbox' }));
-    else [67, 63, 60].forEach((m, i) => this.play(m, { when: t + i * 0.16, dur: 0.5, vel: 0.4 }));
+    else [67, 63, 60].forEach((m, i) => this.play(m, { when: t + i * 0.16, dur: 0.5, vel: 0.4, voice: 'piano' }));
   }
 }
 export const audio = new AudioEngine();

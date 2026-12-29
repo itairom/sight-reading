@@ -20,23 +20,25 @@ export type Step =
   | { t: 'rhythm'; time?: [number, number]; cells: string; bars?: number; bpm: number; must?: string; rounds?: number; ties?: boolean }
   | { t: 'play'; gen: GenSpec; mode: 'wait' | 'tempo'; bpm?: number; hide?: boolean }
   | { t: 'flash'; gen: GenSpec; ms: number; n: number }
-  | { t: 'song'; id: string; mode: 'wait' | 'tempo'; speed?: number; hands?: 'r' | 'l' };
+  | { t: 'song'; id: string; mode: 'wait' | 'tempo'; speed?: number; hands?: 'r' | 'l'; oct?: number }
+  | { t: 'finger'; pool: string; n: number };   // trumpet: see a note, choose its valves
 
-export interface Lesson { id: string; title: string; about: string; steps: Step[]; boss?: boolean; song?: string; world: number; index: number }
+export interface Lesson { id: string; title: string; about: string; steps: Step[]; boss?: boolean; song?: string; guide?: boolean; world: number; index: number }
 export interface World { n: number; title: string; sub: string; bg: string; ink: string; acc: string; lessons: Lesson[] }
 
-const card = (title: string, text: string, fig?: Fig): Step => ({ t: 'card', title, text, fig });
-const read = (n: number, r?: string, l?: string, x: { keys?: number; row?: number } = {}): Step => ({ t: 'read', n, r, l, ...x });
-const name = (n: number, r?: string, l?: string): Step => ({ t: 'name', n, r, l });
-const wait = (gen: GenSpec): Step => ({ t: 'play', gen, mode: 'wait' });
-const tempo = (gen: GenSpec, bpm?: number, hide?: boolean): Step => ({ t: 'play', gen, mode: 'tempo', bpm, hide });
-const rhythm = (cells: string, bpm: number, x: Partial<Extract<Step, { t: 'rhythm' }>> = {}): Step => ({ t: 'rhythm', cells, bpm, ...x });
-const quiz = (...qs: QuizQ[]): Step => ({ t: 'quiz', qs });
-const song = (id: string, mode: 'wait' | 'tempo', x: { speed?: number; hands?: 'r' | 'l' } = {}): Step => ({ t: 'song', id, mode, ...x });
-type Draft = Omit<Lesson, 'world' | 'index' | 'id'>;
-const L = (title: string, about: string, ...steps: Step[]): Draft => ({ title, about, steps });
-const S = (id: string, title: string, about: string, ...steps: Step[]): Draft => ({ title, about, steps, song: id });
-const B = (id: string, title: string, about: string, ...steps: Step[]): Draft => ({ title, about, steps, song: id, boss: true });
+export const card = (title: string, text: string, fig?: Fig): Step => ({ t: 'card', title, text, fig });
+export const read = (n: number, r?: string, l?: string, x: { keys?: number; row?: number } = {}): Step => ({ t: 'read', n, r, l, ...x });
+export const name = (n: number, r?: string, l?: string): Step => ({ t: 'name', n, r, l });
+export const wait = (gen: GenSpec): Step => ({ t: 'play', gen, mode: 'wait' });
+export const tempo = (gen: GenSpec, bpm?: number, hide?: boolean): Step => ({ t: 'play', gen, mode: 'tempo', bpm, hide });
+export const rhythm = (cells: string, bpm: number, x: Partial<Extract<Step, { t: 'rhythm' }>> = {}): Step => ({ t: 'rhythm', cells, bpm, ...x });
+export const quiz = (...qs: QuizQ[]): Step => ({ t: 'quiz', qs });
+export const song = (id: string, mode: 'wait' | 'tempo', x: { speed?: number; hands?: 'r' | 'l'; oct?: number } = {}): Step => ({ t: 'song', id, mode, ...x });
+export type Draft = Omit<Lesson, 'world' | 'index' | 'id'>;
+export type WorldDraft = Omit<World, 'n' | 'lessons'> & { lessons: Draft[] };
+export const L = (title: string, about: string, ...steps: Step[]): Draft => ({ title, about, steps });
+export const S = (id: string, title: string, about: string, ...steps: Step[]): Draft => ({ title, about, steps, song: id });
+export const B = (id: string, title: string, about: string, ...steps: Step[]): Draft => ({ title, about, steps, song: id, boss: true });
 
 // ---- building blocks the lessons share
 const G3: GenSpec = { hands: 'r', bars: 4, r: ['C4', 'E4'], leap: 1, cells: 'q q q h' };
@@ -50,7 +52,7 @@ const CH: GenSpec = { hands: 'both', bars: 8, keys: [0, 1, -1], r: ['D4', 'E5'],
 const RH: GenSpec = { hands: 'both', bars: 4, r: ['C4', 'D5'], l: ['G2', 'C4'], leap: 3, cells: 'q', lh: ['half', 'chords'] };
 const WIDE: GenSpec = { hands: 'both', bars: 8, keys: [0, 1, -1], r: ['G3', 'C6'], l: ['C2', 'E4'], leap: 5, cells: 'q ee ee h', lh: ['octave', 'broken'] };
 
-const DRAFTS: (Omit<World, 'n' | 'lessons'> & { lessons: Draft[] })[] = [
+const DRAFTS: WorldDraft[] = [
   {
     title: 'הצלילים הראשונים', sub: 'שלושה תווים, יד אחת, מנגינה אמיתית', bg: '#2447ff', ink: '#ffffff', acc: '#ffd60a',
     lessons: [
@@ -344,10 +346,11 @@ const DRAFTS: (Omit<World, 'n' | 'lessons'> & { lessons: Draft[] })[] = [
   },
 ];
 
-export const WORLDS: World[] = DRAFTS.map((w, wi) => ({
+export const buildWorlds = (drafts: WorldDraft[]): World[] => drafts.map((w, wi) => ({
   ...w, n: wi + 1,
   lessons: w.lessons.map((l, i) => ({ ...l, id: `${wi + 1}-${i + 1}`, world: wi, index: i })),
 }));
+export const WORLDS = buildWorlds(DRAFTS);
 export const LESSONS = WORLDS.flatMap(w => w.lessons);
 export const lessonById = (id: string) => LESSONS.find(l => l.id === id);
 
@@ -357,6 +360,7 @@ export function notesIn(lessons: Lesson[]): string[] {
   const out = new Set<string>();
   for (const l of lessons) for (const s of l.steps) {
     if (s.t === 'read' || s.t === 'name') { splitPool(s.r).forEach(p => out.add(`G:${p}`)); splitPool(s.l).forEach(p => out.add(`F:${p}`)); }
+    if (s.t === 'finger') splitPool(s.pool).forEach(p => out.add(`G:${p}`));
   }
   return [...out];
 }

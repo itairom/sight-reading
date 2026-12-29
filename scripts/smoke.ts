@@ -7,7 +7,7 @@ async function part(what: string) {
   const html = await new Response(p.stdout).text();
   return /<pre id="report">([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? `FAIL ${what}: the page did not finish`;
 }
-const N = 4, all = (await Promise.all([part('modes'), ...Array.from({ length: N }, (_, i) => part(`lessons:${i}/${N}`))])).join('\n').split('\n');
+const N = 4, all = (await Promise.all([part('modes'), ...Array.from({ length: N }, (_, i) => part(`lessons:${i}/${N}`)), ...['guitar', 'trumpet'].flatMap(x => [part(`modes::${x}`), part(`lessons::${x}`)])])).join('\n').split('\n');
 console.log(all.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).join('\n'));
 process.exit(all.some(l => l.startsWith('FAIL')) ? 1 : 0);
 export {};
