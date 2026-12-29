@@ -7,6 +7,8 @@ let path = '';
 const col = { doc: (id: string) => ({ set: async (d: Record<string, unknown>) => { docs.set(id, structuredClone(d)); subs.forEach(f => f(snap())); } }), onSnapshot: (ok: (s: unknown) => void) => { subs.add(ok); queueMicrotask(() => ok(snap())); return () => {}; } };
 const g = globalThis as Record<string, unknown>;
 const mem = new Map<string, string>();
+// another test file may have installed its storage first, so forget through whichever one is in place
+const forget = () => (g.localStorage as Storage).removeItem('prima-vista.v1');
 g.localStorage ??= { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
 g.matchMedia ??= () => ({ matches: false }); g.addEventListener ??= () => {}; g.document ??= { hidden: false };
 g.window = Object.assign(globalThis, { claude: { use: async (n: string) => (n === 'db' ? { collection: (p: string) => { path = p; return col; } } : { id: async () => 'u1' }) } });
@@ -14,7 +16,7 @@ g.window = Object.assign(globalThis, { claude: { use: async (n: string) => (n ==
 test('progress made on the phone shows up on the computer, and both survive', async () => {
   const { store: phone } = await import('../src/ui/store');
   const Store = phone.constructor as new () => typeof phone;
-  mem.clear();
+  forget();
   const mac = new Store();
   expect(mac.s.device).not.toBe(phone.s.device);
   phone.s.lessons['1-1'] = { stars: 3, best: 1, n: 1, at: 1 }; phone.today().xp += 20; phone.save();
@@ -29,7 +31,7 @@ test('progress made on the phone shows up on the computer, and both survive', as
 
 const { store: any } = await import('../src/ui/store');
 const Store = any.constructor as new () => typeof any;
-const device = () => { mem.clear(); return new Store(); };
+const device = () => { forget(); return new Store(); };
 
 test('a lesson left in the middle can be continued on the other device, and finishing it clears the bookmark', async () => {
   docs.clear(); subs.clear();
