@@ -123,9 +123,10 @@ async function waitRun(s: Session, sheet: Sheet, onsets: Onset[], o: { blind?: b
 
 // ---------------------------------------------------------------- keeping the beat
 
-export interface TempoOpts { bpm?: number; hands?: 'r' | 'l' | 'both'; hide?: boolean; anyKey?: boolean; onProgress?: (f: number) => void }
+export interface TempoOpts { bpm?: number; hands?: 'r' | 'l' | 'both'; hide?: boolean; anyKey?: boolean; restart?: boolean; onProgress?: (f: number) => void }
 
-async function tempoOnce(s: Session, sheet: Sheet, bpm: number, o: TempoOpts): Promise<TempoStats> {
+/** One run through the score. Null when the player asked to take it from the top. */
+async function tempoOnce(s: Session, sheet: Sheet, bpm: number, o: TempoOpts): Promise<TempoStats | null> {
   const score = sheet.score, hands = o.hands ?? 'both', spt = secPerTick(score, bpm), beat = beatTicks(score.time), len = measureTicks(score.time);
   const mine = onsetsOf(score, hands), perBar = len / beat, countBeats = perBar < 3 ? perBar * 2 : perBar;
   audio.unlock();
@@ -148,10 +149,13 @@ async function tempoOnce(s: Session, sheet: Sheet, bpm: number, o: TempoOpts): P
     if (score.staves !== 'both' && score.chords) score.chords.forEach((c, i) => c.forEach(m => audio.play(m - (score.staves === 'l' ? -12 : 0) + (input.transpose % 12), { when: start + i * len * spt, dur: len * spt * 0.92, vel: 0.17, voice: 'epiano' })));
   }
   const judge = new TempoJudge(mine, t => start + t * spt, windowFor(beat * spt), { octaveFree: anyOctave(), anyKey: o.anyKey });
-  const via = store.input, src = store.id === 'piano' ? via : `${store.id}:${via}`, lag = store.s.lag[src] ?? (via === 'mic' ? 0.04 : 0), poly = score.staves === 'both' || mine.some(x => x.notes.length > 1);
+  // a mic instrument whose mic is off is being tapped, and a finger has its own delay
+  const via = o.anyKey && store.input === 'mic' && input.mic !== 'on' ? 'touch' : store.input, src = store.id === 'piano' ? via : `${store.id}:${via}`, lag = store.s.lag[src] ?? (via === 'mic' ? 0.04 : 0), poly = score.staves === 'both' || mine.some(x => x.notes.length > 1);
   const count = h('div', { class: 'count' }); s.stage.append(count);
-  const d = defer<void>(s.signal);
-  let raf = 0, timer = 0, shown = -1, bar = -1, aimed = -1;
+  const d = defer<boolean>(s.signal); // true: from the top
+  const redo = o.restart ? h('button', { class: 'restart', onclick: () => d.ok(true) }, 'מההתחלה') : null;
+  if (redo) s.prompt.append(redo);
+  let again = false, raf = 0, timer = 0, shown = -1, bar = -1, aimed = -1;
   const off = input.on(p => {
     const t = p.t === undefined || !real ? clock() : p.t;
     if (t < start - judge.window) return;
@@ -170,17 +174,19 @@ async function tempoOnce(s: Session, sheet: Sheet, bpm: number, o: TempoOpts): P
     if (next && next.tick !== aimed && !o.anyKey) { aimed = next.tick; s.keyboard?.target?.(next.notes.map(n => n.midi)); }
     if (input.tracker) { const w = judge.window; input.expect(o.anyKey ? [] : mine.filter(x => Math.abs(start + x.tick * spt - now) < w * 1.3).flatMap(x => x.notes.map(n => n.midi)), poly); }
     o.onProgress?.(Math.max(0, Math.min(1, (now - start) / (end - start))));
-    if (now > end + judge.window * 0.6) { d.ok(); return; }
+    if (now > end + judge.window * 0.6) { d.ok(false); return; }
   };
   const loop = () => { frame(); raf = requestAnimationFrame(loop); };
   raf = requestAnimationFrame(loop);
   timer = window.setInterval(frame, 50); // keeps judging when the page gets no animation frames
   const away = () => { if (document.hidden) s.quit(); };
   document.addEventListener('visibilitychange', away);
-  try { await d.p; } finally {
+  try { again = await d.p; } finally {
+    redo?.remove();
     cancelAnimationFrame(raf); clearInterval(timer); off(); count.remove(); s.beat(1, 0); document.removeEventListener('visibilitychange', away);
-    sheet.playhead(null); audio.silent = false; if (s.signal.aborted) audio.hush();
+    sheet.playhead(null); audio.silent = false; if (again || s.signal.aborted) audio.hush();
   }
+  if (again) { s.combo = 0; return null; }
   const st = judge.stats();
   // learn this player's and this device's constant delay, gently
   if (st.hits >= 6) store.s.lag[src] = Math.max(-0.03, Math.min(0.25, lag + st.lag * 0.35));
@@ -191,11 +197,15 @@ const praise = (a: number) => (a >= 0.97 ? 'מושלם' : a >= 0.88 ? 'יפה מ
 
 /** Play a score in time, with a start button before and a verdict after. Counts the best attempt. */
 export async function tempoRun(s: Session, score: Score, o: TempoOpts & { single?: boolean; title?: Node | string } = {}): Promise<TempoStats> {
+  // Any sound counts in a rhythm exercise, so through speakers the mic would hear the metronome as playing.
+  // There the rhythm is tapped instead, and the mic comes back for what follows.
+  const tapOnly = !!o.anyKey && s.micOn && !store.s.settings.headphones;
+  if (tapOnly) input.stopMic();
   let bpm = Math.round((o.bpm ?? score.bpm) * store.s.settings.speed), best: TempoStats | null = null;
   const sheet = new Sheet(score);
   fill(s.stage, sheet.el);
   const intro = () => s.say(o.title ?? score.title ?? '', h('span', { class: 'soft' }, ` ${score.time[0]}/${score.time[1]}${score.staves === 'x' ? '' : ` · ${keyName(score.fifths, !!score.minor, names())}`}`));
-  if (o.anyKey) pad(s);
+  if (o.anyKey) pad(s, tapOnly);
   else { const r = rangeOf(score); s.keys([...(o.hands !== 'r' && r.l ? [r.l] : []), ...(o.hands !== 'l' && r.r ? [r.r] : [])], written(score)); }
   for (;;) {
     intro();
@@ -203,7 +213,9 @@ export async function tempoRun(s: Session, score: Score, o: TempoOpts & { single
     const over = h('div', { class: 'over' }); s.stage.append(over);
     await s.go('התחלה', over, h('div', { class: 'bpm', role: 'group', 'aria-label': 'מהירות' }, h('button', { 'aria-label': 'לאט יותר', onclick: () => step(-4) }, '−'), h('span', {}, out, h('small', {}, 'פעימות בדקה')), h('button', { 'aria-label': 'מהר יותר', onclick: () => step(4) }, '+')));
     over.remove();
-    const st = await tempoOnce(s, sheet, bpm, o);
+    // a one-shot piece (today's, the ladder) is read once, so it cannot be started over
+    let st: TempoStats | null;
+    while (!(st = await tempoOnce(s, sheet, bpm, { ...o, restart: !o.single }))) { sheet.clearMarks(); sheet.show(); sheet.scroll(0); }
     if (!best || st.accuracy > best.accuracy) best = st;
     await sleep(250, s.signal);
     const pct = Math.round(st.accuracy * 100), done = h('div', { class: 'over verdict' },
@@ -223,11 +235,15 @@ export async function tempoRun(s: Session, score: Score, o: TempoOpts & { single
   s.tally.hits += best.hits; s.tally.total += Math.round(best.total + best.extras * 0.5);
   if (!o.anyKey) store.today().pieces++;
   sheet.destroy();
+  if (tapOnly) {
+    await input.startMic();
+    if (s.signal.aborted) input.stopMic(); // left while it was starting
+  }
   return best;
 }
 /** Big pad for tapping rhythm; the space bar works too. */
-function pad(s: Session) {
-  const b = h('button', { class: 'pad', onpointerdown: (e: Event) => { e.preventDefault(); b.classList.add('down'); input.press(72, 'touch'); setTimeout(() => { b.classList.remove('down'); input.release(72); }, 110); } }, 'הקישו כאן', h('small', {}, store.id === 'piano' ? 'או רווח, או כל קליד' : 'או רווח, או נגנו כל צליל'));
+function pad(s: Session, tapOnly = false) {
+  const b = h('button', { class: 'pad', onpointerdown: (e: Event) => { e.preventDefault(); b.classList.add('down'); input.press(72, 'touch'); setTimeout(() => { b.classList.remove('down'); input.release(72); }, 110); } }, 'הקישו כאן', h('small', {}, tapOnly ? 'או רווח. המיקרופון כבוי כדי שתשמעו את המטרונום' : store.id === 'piano' ? 'או רווח, או כל קליד' : 'או רווח, או נגנו כל צליל'));
   const key = (e: KeyboardEvent) => { if (e.repeat || e.key === 'Enter' || e.key === 'Escape' || e.metaKey || e.ctrlKey) return; e.preventDefault(); b.classList.add('down'); input.press(72, 'keys'); setTimeout(() => { b.classList.remove('down'); input.release(72); }, 110); };
   addEventListener('keydown', key);
   s.signal.addEventListener('abort', () => removeEventListener('keydown', key), { once: true });
