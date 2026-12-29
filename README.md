@@ -32,6 +32,17 @@ adb reverse tcp:4321 tcp:4321
 
 ## לפתח
 
+### חשבונות (התחברות עם Google)
+
+בלי התחברות משחקים כאורח והכול נשמר במכשיר. כדי להדליק התחברות צריך פרויקט Firebase (המסלול החינמי מספיק):
+
+1. ב־[console.firebase.google.com](https://console.firebase.google.com) ליצור פרויקט ולהוסיף לו אפליקציית Web.
+2. Authentication ← Sign-in method: להפעיל Google. תחת Settings ← Authorized domains להוסיף `itairom.github.io` ו־`localhost`.
+3. Firestore Database: ליצור מסד (production mode), ובלשונית Rules להדביק את [firestore.rules](firestore.rules).
+4. להעתיק את `apiKey`, `authDomain`, `projectId`, `appId` אל [src/cloud/config.ts](src/cloud/config.ts).
+
+ב־claude.ai אין צורך בזה: שם ההתקדמות כבר נשמרת לפי המשתמש.
+
 | פקודה | מה היא עושה |
 | --- | --- |
 | `bun run dev` | שרת שבונה מחדש בכל שינוי |
@@ -44,8 +55,9 @@ src/music      תווים, כלים (transpose, סריגים, שסתומים), �
 src/notation   חריטת תווים ל־SVG
 src/audio      סינתזה של כלי הנגינה, מטרונום ואפקטים
 src/input      מגע, MIDI וזיהוי צלילים במיקרופון
-src/game       תוכנית הלימוד, רצף, דרגות, משימות
+src/game       תוכנית הלימוד, רצף, דרגות, משימות, חשבונות
+src/cloud      התחברות עם Google ו־Firestore
 src/ui         מסכים
 ```
 
-אין ספריות בזמן ריצה. סימני התווים מהגופן [Bravura](https://github.com/steinbergmedia/bravura) של Steinberg, ברישיון SIL OFL 1.1.
+המשחק עצמו בלי ספריות בזמן ריצה; Firebase נטען בנפרד (`cloud.js`) ורק כשמוגדרים חשבונות. סימני התווים מהגופן [Bravura](https://github.com/steinbergmedia/bravura) של Steinberg, ברישיון SIL OFL 1.1.

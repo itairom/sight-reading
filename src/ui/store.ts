@@ -1,4 +1,6 @@
 import { audio } from '../audio/engine';
+import type { Coll } from '../cloud/types';
+import { type Account, currentAccount, enterAccount, leaveAccount, newDevice, saveKey } from '../game/accounts';
 import { badgesFor } from '../game/challenges';
 import { type Lesson, notesIn } from '../game/curriculum';
 import { INSTRUMENTS } from '../game/instruments';
@@ -6,31 +8,33 @@ import { type InstId, VOICE_OF } from '../music/instrument';
 import { type DayRow, dayKey, emptyDay, emptyState, HANDS_ON, merge, needOf, only, rankOf, recordSkill, type State, totals } from '../game/state';
 import { input } from '../input/hub';
 import { parsePitch, pitchName } from '../music/pitch';
+import { loadCloud } from './cloud';
 
-const KEY = 'prima-vista.v1';
-/** A copy of the save as it was before guitar and trumpet existed. Written once, never touched again. */
-const BACKUP = `${KEY}.before-instruments`;
 type Sync = 'local' | 'connecting' | 'ok' | 'error';
 
-interface Snap { id: string; exists: boolean; data(): Record<string, unknown> | undefined }
-interface Coll { doc(id: string): { set(d: Record<string, unknown>): Promise<void> }; onSnapshot(ok: (s: { docs: Snap[]; metadata: { fromCache: boolean } }) => void, no?: (e: { code: string }) => void): () => void }
 declare global { interface Window { claude?: { use?(n: string): Promise<unknown> } } }
 
 class Store {
   /** Everything that is saved. Its top level is the piano's progress and the shared settings. */
   root: State;
-  sync: Sync = 'local';
+  sync: Sync;
+  /** Who is signed in on this device with Google; null for a guest. */
+  readonly account: Account | null = currentAccount();
+  private key = saveKey(this.account);
   private subs = new Set<() => void>();
   private push: (() => void) | null = null;
   private fresh = true; // nothing remembered here and nothing chosen yet
   constructor() {
+    this.sync = this.account ? 'connecting' : 'local';
     let saved: State | null = null;
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = localStorage.getItem(this.key);
       saved = JSON.parse(raw ?? 'null');
-      if (raw && saved && !saved.settings?.instrument && !localStorage.getItem(BACKUP)) localStorage.setItem(BACKUP, raw);
+      // a copy of the save as it was before guitar and trumpet existed, written once
+      const backup = `${this.key}.before-instruments`;
+      if (raw && saved && !saved.settings?.instrument && !localStorage.getItem(backup)) localStorage.setItem(backup, raw);
     } catch { /* storage is off: play without saving */ }
-    const blank = emptyState(saved?.device ?? Math.random().toString(36).slice(2, 10));
+    const blank = emptyState(saved?.device ?? newDevice());
     this.root = saved ? { ...merge(blank, saved), settings: { ...blank.settings, ...saved.settings }, lag: saved.lag ?? {} } : blank;
     this.fresh = !saved;
     this.apply();
@@ -41,7 +45,7 @@ class Store {
     input.setInstrument(this.id);
     audio.enabled = o.sound; audio.voice = VOICE_OF[this.id] ?? o.voice; audio.shift = input.transpose; input.midiSound = o.midiSound;
   }
-  private keep() { try { localStorage.setItem(KEY, JSON.stringify(this.root)); } catch { /* full or blocked */ } }
+  private keep() { try { localStorage.setItem(this.key, JSON.stringify(this.root)); } catch { /* full or blocked */ } }
 
   // ---- the instrument being learnt: each has its own lessons, streak, notes and songs
   get id(): InstId { return this.root.settings.instrument; }
@@ -115,17 +119,39 @@ class Store {
     } catch { return false; }
   }
 
-  /**
-   * Sync through the page's private per-person store when it is hosted on claude.ai.
-   * Each device writes only its own document and merges everyone else's, so nothing is overwritten.
-   */
-  async connect(): Promise<void> {
-    if (!window.claude?.use) return;
+  // ---- accounts. Each has its own save, so switching starts the app over.
+  async signIn() {
+    const cloud = await loadCloud();
+    if (!cloud) throw new Error('cloud.js is not available');
+    const who = await cloud.signIn();
+    enterAccount(who); location.reload();
+  }
+  async signOut() {
+    await (await loadCloud())?.signOut();
+    leaveAccount(); location.reload();
+  }
+
+  /** The private per-person store: claude.ai's when hosted there, Firestore when signed in with Google. */
+  private async remote(): Promise<Coll | null> {
+    if (window.claude?.use) {
+      this.sync = 'connecting';
+      const [db, user] = (await Promise.all([window.claude.use('db'), window.claude.use('user')])) as [{ collection(p: string): Coll } | null, { id(): Promise<string | null> } | null];
+      const id = await user?.id();
+      return db && id ? db.collection(`data/users/${id}`) : null;
+    }
+    if (!this.account) return null;
     this.sync = 'connecting';
-    const [db, user] = (await Promise.all([window.claude.use('db'), window.claude.use('user')])) as [{ collection(p: string): Coll } | null, { id(): Promise<string | null> } | null];
-    const id = await user?.id();
-    if (!db || !id) { this.sync = 'local'; this.subs.forEach(f => f()); return; }
-    const col = db.collection(`data/users/${id}`), mine = `dev-${this.s.device}`, kind = matchMedia('(pointer: coarse)').matches ? 'touch' : 'desk';
+    const cloud = await loadCloud();
+    // out of reach (offline on a first visit) is not the same as signed out
+    if (!cloud) { this.sync = 'error'; return null; }
+    return (await cloud.userId()) === this.account.id ? cloud.collection(`data/users/${this.account.id}`) : null;
+  }
+
+  /** Each device writes only its own document and merges everyone else's, so nothing is overwritten. */
+  async connect(): Promise<void> {
+    const col = await this.remote();
+    if (!col) { if (this.sync === 'connecting') this.sync = 'local'; this.subs.forEach(f => f()); return; }
+    const mine = `dev-${this.s.device}`, kind = matchMedia('(pointer: coarse)').matches ? 'touch' : 'desk';
     let ready = false, busy = false, dirty = false, timer = 0, last = '';
     const write = async () => {
       if (!ready) { dirty = true; return; }

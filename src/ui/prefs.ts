@@ -7,6 +7,7 @@ import { toast } from './fx';
 import { icon } from './icons';
 import { tuner } from './tuner';
 import { store } from './store';
+import { accountsOn, loadCloud } from './cloud';
 
 type Opt<T> = [T, string];
 function seg<T extends string | number>(label: string, value: T, opts: Opt<T>[], set: (v: T) => void) {
@@ -56,10 +57,25 @@ export function inputPicker(onPick?: () => void): { el: HTMLElement; off: () => 
   return { el: box, off: () => { offs.forEach(f => f()); clearInterval(t); input.stopMic(); audio.silent = false; } };
 }
 
+/** Signing in is optional: a guest keeps everything on this device. */
+function account(): (HTMLElement | null)[] {
+  if (!accountsOn()) return [];
+  void loadCloud(); // ready before the tap, or the browser blocks Google's window
+  const go = (label: string, act: () => Promise<void>) => h('button', { class: 'ghost-b', onclick: () => void act().catch((e: { code?: string }) => { if (e.code !== 'auth/popup-closed-by-user') toast('ההתחברות לא הצליחה. נסו שוב'); }) }, label);
+  const a = store.account;
+  return [
+    h('h2', { class: 'sec' }, 'חשבון'),
+    a ? line(a.name, 'ההתקדמות שלכם נשמרת בחשבון', go('להתנתק', () => store.signOut()))
+      : line('משחקים כאורח', 'ההתקדמות נשמרת רק במכשיר הזה', go('להתחבר עם Google', () => store.signIn())),
+    a && store.sync === 'local' ? line('החיבור פג', 'התחברו שוב כדי לסנכרן', go('להתחבר', () => store.signIn())) : null,
+  ];
+}
+
 export function prefs(): { el: HTMLElement; after: () => void; off: () => void } {
   const o = store.s.settings, pick = inputPicker(), rank = store.rank.i, piano = store.id === 'piano';
   const code = h('textarea', { id: 'move-code', rows: '3', dir: 'ltr', placeholder: 'הדביקו כאן קוד ממכשיר אחר', 'aria-label': 'קוד התקדמות' });
   const el = h('div', { class: 'prefs' },
+    account(),
     h('h2', { class: 'sec' }, 'איך מנגנים'), pick.el,
     piano ? toggle('p-midisound', 'צליל לפסנתר MIDI', 'למקלדות שליטה בלי צליל משלהן', o.midiSound, v => put('midiSound', v)) : line('כיוון', 'כדאי לכוון לפני כל אימון', h('button', { class: 'ghost-b', onclick: () => void tuner() }, 'לפתוח את הכוון')),
     toggle('p-phones', 'אני עם אוזניות', 'במצב מיקרופון: משאיר את הליווי והמטרונום', o.headphones, v => put('headphones', v)),
@@ -77,8 +93,9 @@ export function prefs(): { el: HTMLElement; after: () => void; off: () => void }
     line('יעד יומי', 'בנקודות. שיעור שווה בערך 20', seg('יעד יומי', o.goal, [[30, '30'], [60, '60'], [100, '100'], [160, '160']], v => put('goal', v))),
     line('מהירות הקטעים', 'ביחס למהירות המקורית', seg('מהירות', o.speed, [[0.8, 'רגוע'], [1, 'רגיל'], [1.15, 'זריז']], v => put('speed', v))),
     h('h2', { class: 'sec' }, 'הטלפון והמחשב'),
-    h('p', { class: 'soft' }, store.sync === 'ok' ? 'ההתקדמות נשמרת בחשבון ומסתנכרנת בין המכשירים.' : store.sync === 'connecting' ? 'מתחבר לסנכרון.' : store.sync === 'error' ? 'הסנכרון לא זמין כרגע. ההתקדמות נשמרת במכשיר הזה.' : 'ההתקדמות נשמרת במכשיר הזה. כדי להעביר אותה: מעתיקים קוד כאן, מדביקים במכשיר השני. ההתקדמות משני המכשירים מתאחדת.'),
-    store.sync === 'ok' ? null : h('div', { class: 'move' }, code, h('div', { class: 'go-row' },
+    h('p', { class: 'soft' }, store.sync === 'ok' ? 'ההתקדמות נשמרת בחשבון ומסתנכרנת בין המכשירים.' : store.sync === 'connecting' ? 'מתחבר לסנכרון.' : store.sync === 'error' ? 'הסנכרון לא זמין כרגע. ההתקדמות נשמרת במכשיר הזה.' : 'ההתקדמות נשמרת במכשיר הזה.'),
+    h('p', { class: 'soft' }, 'להעברה ידנית: מעתיקים קוד כאן ומדביקים במקום השני. ההתקדמות משני המקומות מתאחדת.'),
+    h('div', { class: 'move' }, code, h('div', { class: 'go-row' },
       h('button', { class: 'ghost-b', onclick: async () => { const c = store.exportCode(); try { await navigator.clipboard.writeText(c); toast('הקוד הועתק'); } catch { code.value = c; code.select(); toast('סמנו והעתיקו את הקוד'); } } }, 'להעתיק קוד'),
       h('button', { class: 'ghost-b', onclick: () => { if (store.importCode(code.value)) { code.value = ''; toast('ההתקדמות אוחדה'); } else toast('זה לא קוד תקין'); } }, 'לייבא קוד'))),
     h('p', { class: 'soft small' }, 'סימני התווים מהגופן Bravura של Steinberg, ברישיון SIL OFL 1.1.'));
